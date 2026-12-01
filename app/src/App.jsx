@@ -3,6 +3,7 @@ import { FLARE_NEWS_ENTRIES as _REAL_NEWS, FLARE_PROMOTIONS as _REAL_PROMOS, PRO
 import { VOTE_LOG } from './flareVoteData.js';
 import ReactDOM from 'react-dom/client';
 import { createPortal, flushSync } from 'react-dom';
+import { Btn } from './ui.jsx';
 
 /*
  * Layout ownership map:
@@ -11,11 +12,11 @@ import { createPortal, flushSync } from 'react-dom';
  *   renderCounter, sbWatermark, and its SB-style table/chart chrome.
  * - Flare owns FlareView, renderScoreCard, renderFlareCount,
  *   FlareCasinoCounter, FlareNewsTicker, and FlareBackground.
- * - Dashboard owns renderNormalDashboard, renderAltDashboard,
+ * - Dashboard owns renderAltDashboard, renderDefaultDashboard,
  *   renderDualDashboard, dashRenderCounter, dashRenderGap, DashRateDisplay,
  *   DashChartCard, DashMilestone, and the milestone card.
- * - Dashboard channel cards are inline inside renderNormalDashboard,
- *   and renderAltDashboard; do not reuse
+ * - Dashboard channel cards are inline inside renderAltDashboard,
+ *   and renderDefaultDashboard; do not reuse
  *   sbChannelCard there.
  * See app/LAYOUTS.md before moving or reusing counter/card/milestone code.
  */
@@ -4424,7 +4425,8 @@ function useSmoothBounds(target, duration = 500, enabled = true) {
 // - DASHBOARD THEME & HELPERS -
 const DC = {
   PDP:"#3b82f6", TS:"#ef4444", GAP_POS:"#22c55e", GAP_NEG:"#f97316",
-  BG:"#181b24", CARD:"#0f1117", BORDER:"#2a2d38", TEXT:"#c8cdd6", DIM:"#9ca3af",
+  // Same values as the tokens in ui.css, for SVG / canvas.
+  BG:"#0b0d12", CARD:"#12151c", BORDER:"#262c38", TEXT:"#e6e9ef", DIM:"#98a1b2",
 };
 
 // Snap a tight [lo, hi] domain outward to multiples of a 1/2/2.5/5 x 10^n step
@@ -4465,19 +4467,16 @@ const roundGapAxis = (data, curG) => {
 
 // LAYOUT: Dashboard card helper - see LAYOUTS.md
 // rt (RT playback): roll the value with the dashboard's CasinoCounter (duration = roll ms).
-const DashRateDisplay = React.memo(({label,value,color,dc,rt,duration,seekToken}) => {
-  const d = dc || DC;
-  return (
-  <div style={{textAlign:"left",width:90,flexShrink:0}}>
-    <div style={{fontSize:12,color:d.DIM}}>{label}</div>
-    <div style={{fontSize:14,fontWeight:700,fontVariantNumeric:"tabular-nums",color}}>
+const DashRateDisplay = React.memo(({label,value,color,rt,duration,seekToken}) => (
+  <div className="dash-rate">
+    <div>{label}</div>
+    <div style={{color}}>
       {value==null ? "\u2014"
         : rt ? <CasinoCounter value={value} signed duration={duration} seekToken={seekToken}/>
         : <CasinoStatic value={value} signed/>}
     </div>
   </div>
-  );
-});
+));
 
 // Transparent box with a line of one channel's total subs over the last 60 minutes.
 // ch = 'pdp' | 'ts'; reads the installed per-second buffer every second, y-scaled to its own range.
@@ -4487,30 +4486,40 @@ const DASH_SPARK_MS = 60 * 60000, DASH_SPARK_STEP = 1000;
 // smooth (1m / Dynamic playback): window ends at curTime and samples blend between
 // data-seconds, so the line slides every frame instead of stepping once per second.
 const DashSpark = ({ch, curTime, color, height = 30, stripAudits = false, smooth = false}) => {
-  const key = smooth ? curTime : Math.floor(curTime / 1000);
+  const sec = Math.floor(curTime / 1000);
+  // The (audit-stripped) whole-second values from the window's first second to one past its
+  // end, read once per data-second. Every sample sits the same fraction into its second, so
+  // smooth mode blends neighbours per frame without re-reading the data.
+  const secs = useMemo(() => {
+    const n = DASH_SPARK_MS / DASH_SPARK_STEP + 2, out = new Array(n), tA = sec * 1000 - DASH_SPARK_MS;
+    for (let k = 0; k < n; k++) {
+      const t = tA + k * DASH_SPARK_STEP, v = realDataAt(t)?.[ch];
+      out[k] = v == null ? null : stripAudits ? v - getRdCumAudit(t, ch) : v;
+    }
+    return out;
+  }, [sec, ch, stripAudits]);
   const d = useMemo(() => {
-    const t1 = smooth ? curTime : key * 1000, pts = [];
-    const atSec = (t) => { const v = realDataAt(t)?.[ch]; return v == null ? null : stripAudits ? v - getRdCumAudit(t, ch) : v; };
-    // Smooth: blend the (audit-stripped) whole-second values, so a sample inside an
+    // Smooth: blend the whole-second values (not the raw counts), so a sample inside an
     // audit's second doesn't pair a half-blended count with the full audit step.
-    const at = !smooth ? atSec : (t) => {
-      const t0 = Math.floor(t / 1000) * 1000, a = atSec(t0);
-      if (a == null || t === t0) return a;
-      const b = atSec(t0 + 1000);
-      return b == null ? a : lerp(a, b, (t - t0) / 1000);
-    };
-    for (let t = t1 - DASH_SPARK_MS; t < t1; t += DASH_SPARK_STEP) pts.push(at(t));
-    pts.push(at(t1));
-    const v = pts.filter(x => x != null);
-    if (v.length < 2) return null;
-    const lo = Math.min(...v), hi = Math.max(...v), span = hi - lo || 1;
+    const f = smooth ? (curTime - sec * 1000) / 1000 : 0;
+    const m = secs.length - 1, pts = new Array(m);
+    let lo = Infinity, hi = -Infinity, nv = 0;
+    for (let k = 0; k < m; k++) {
+      const a = secs[k], b = secs[k + 1];
+      const x = (a == null || f === 0 || b == null) ? a : lerp(a, b, f);
+      pts[k] = x;
+      if (x != null) { nv++; if (x < lo) lo = x; if (x > hi) hi = x; }
+    }
+    if (nv < 2) return null;
+    const span = hi - lo || 1;
     let path = "";
-    pts.forEach((x, i) => {
-      if (x == null) return;
-      path += (path ? "L" : "M") + (i / (pts.length - 1) * 100).toFixed(2) + " " + (100 - (x - lo) / span * 100).toFixed(2);
-    });
+    for (let i = 0; i < m; i++) {
+      const x = pts[i];
+      if (x == null) continue;
+      path += (path ? "L" : "M") + (i / (m - 1) * 100).toFixed(2) + " " + (100 - (x - lo) / span * 100).toFixed(2);
+    }
     return path;
-  }, [key, smooth, ch, stripAudits]);
+  }, [secs, smooth ? curTime : sec, smooth]);
   return (
     <div style={{width:"100%",height,boxSizing:"border-box",padding:"3px 4px",background:"transparent"}}>
       {d && <svg viewBox="0 0 100 100" preserveAspectRatio="none" style={{display:"block",width:"100%",height:"100%",overflow:"visible",filter:"drop-shadow(1px 1px 2px rgba(0,0,0,0.5))"}}>
@@ -4602,8 +4611,11 @@ const dashValueTicks = (id, lo, hi, ph) => {
 const DASH_TICK_FONT = { fontSize: 10, fontFamily: "Inter,Roboto,system-ui,sans-serif", fontVariantNumeric: "tabular-nums" };
 // Windows of a day or less: just the exact start and end times, plus midnight where the day changes
 // (its label is dropped when too close to an end; its gridline stays). Longer ones: round dates.
-const dashAxes = (id, d) => (
-  <Customized key="axes" component={({ xAxisMap, yAxisMap }) => {
+// Customized layers are stable components passed as elements (recharts clones them with the
+// axis maps): an inline arrow would be a new component type each render and remount its DOM.
+// Own props use names recharts doesn't spread over them (chart props + state, e.g. `id`).
+const dashAxes = (id, d) => <Customized key="axes" component={<DashAxesLayer axId={id} axColors={d}/>}/>;
+const DashAxesLayer = ({ axId: id, axColors: d, xAxisMap, yAxisMap }) => {
     const xs = Object.values(xAxisMap)[0]?.scale, ys = Object.values(yAxisMap)[0]?.scale;
     if (!xs || !ys) return null;
     const [t0, t1] = xs.domain(), [x0, x1] = xs.range(), [lo, hi] = ys.domain(), [ya, yb] = ys.range();
@@ -4635,8 +4647,7 @@ const dashAxes = (id, d) => (
         {pins && <text x={x1} y={y1 + 15} textAnchor="middle" fill={d.DIM} style={DASH_TICK_FONT}>{b}</text>}
       </g>
     );
-  }}/>
-);
+};
 
 const endDots = (data, tCur, specs) => {
   if (!data || !data.length) return null;
@@ -4651,8 +4662,9 @@ const endDots = (data, tCur, specs) => {
     return {key, xVal, val, displayVal: Math.round(labelVal), color, fmtMode};
   }).filter(Boolean);
   if (!pts.length) return null;
-  return (
-    <Customized key="enddots" component={({xAxisMap, yAxisMap}) => {
+  return <Customized key="enddots" component={<EndDotsLayer dotPts={pts}/>}/>;
+};
+const EndDotsLayer = ({ dotPts: pts, xAxisMap, yAxisMap }) => {
       const xScale = Object.values(xAxisMap)[0]?.scale;
       const yScale = Object.values(yAxisMap)[0]?.scale;
       if (!xScale || !yScale) return null;
@@ -4680,8 +4692,6 @@ const endDots = (data, tCur, specs) => {
           ))}
         </g>
       );
-    }}/>
-  );
 };
 
 // LAYOUT: Dashboard card - see LAYOUTS.md
@@ -4689,139 +4699,32 @@ const miniTogBtn = (active) => ({
   background: active ? "#1a2535" : "transparent",
   color: active ? "#7bc8f0" : "#444",
   border: "1px solid " + (active ? "#2a5878" : "#282828"),
-  borderRadius: 3,
   padding: "1px 5px",
   fontSize: 9,
   cursor: "pointer",
   fontFamily: "inherit",
   lineHeight: "1.5",
 });
-// Hover affordance for explorable cards: magnifier cursor over the whole card (recharts
-// forces cursor:default on its wrapper, hence !important) and an instant "Click to explore" pill.
-const _exploreCss = `
-.dash-explore { position: relative; cursor: zoom-in; }
-.dash-explore .recharts-wrapper, .dash-explore .recharts-surface { cursor: zoom-in !important; }
-.dash-explore button { cursor: pointer; }
-.dash-explore-hint { position: absolute; top: 34px; left: 50%; transform: translateX(-50%); z-index: 5;
-  padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
-  background: rgba(30,33,48,0.92); border: 1px solid #3a4258; color: #c8cdd6; pointer-events: none;
-  opacity: 0; transition: opacity 120ms ease; white-space: nowrap; }
-.dash-explore:hover .dash-explore-hint { opacity: 1; }
-
-/* Alt: the left column, sized from the page like Default; its sections share the full height. */
-.dash3 { container-type: size; }
-.dash3-side { --u: min(100cqw / 1600, 100cqh / 900); box-sizing: border-box; width: 33%; flex: none; overflow: hidden; border-right: 1px solid #2a2d38; padding: calc(12 * var(--u)) calc(18 * var(--u));
-  display: grid; grid-template: minmax(0, 268fr) minmax(0, 106fr) minmax(0, 268fr) minmax(0, 106fr) minmax(0, 152fr) / minmax(0, 1fr); line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.dash3-side > * { min-height: 0; }
-.dash3-ch { display: flex; flex-direction: column; justify-content: space-evenly; }
-.dash3-head { display: grid; grid-template-columns: calc(80 * var(--u)) auto minmax(0, 1fr); align-items: center; gap: calc(14 * var(--u)); }
-.dash3-head img { display: block; box-sizing: border-box; width: 100%; aspect-ratio: 1; border-radius: 50%; border: calc(4 * var(--u)) solid var(--ch); object-fit: cover; }
-.dash3-spark { justify-self: end; width: calc(140 * var(--u)); }
-.dash3-count { text-align: center; }
-.dash3-count > div:first-child { font-size: calc(70 * var(--u)); font-weight: 800; line-height: 1; margin-bottom: calc(12 * var(--u)); }
-.dash3-count > div + div { font-size: calc(18 * var(--u)); color: #9ca3af; }
-.dash3-rates { display: grid; grid-template-columns: calc(88 * var(--u)) calc(112 * var(--u)) calc(134 * var(--u)) minmax(0, 1fr); }
-.dash3-rates > :last-child { text-align: right; }
-.dash3-rates > div > span { font-size: calc(16 * var(--u)); color: #9ca3af; }
-.dash3-rates > div > b { display: block; font-size: calc(23 * var(--u)); color: var(--ch); }
-.dash3-gap { display: flex; align-items: center; justify-content: space-between; border-block: 1px solid #2a2d38; }
-.dash3-gap > div + div { text-align: right; }
-.dash3-gap .l { font-size: calc(15 * var(--u)); color: #9ca3af; font-weight: 600; margin-bottom: calc(5 * var(--u)); }
-.dash3-gap .g { font-size: calc(50 * var(--u)); font-weight: 800; line-height: 1; }
-.dash3-gap .n { font-size: calc(26 * var(--u)); font-weight: 700; }
-.dash3-gap .t { font-size: calc(15 * var(--u)); color: #9ca3af; }
-.dash3-mile > div > div:last-child { font-size: calc(12 * var(--u)) !important; padding-inline: 0 !important; }
-.dash3-mile { display: grid; align-content: center; border-block: 1px solid #2a2d38; }
-.dash3-side .dash2-tz { font-size: calc(19 * var(--u)); padding: calc(8 * var(--u)) 0 0; justify-content: space-around; }
-.dash3-foot { display: flex; justify-content: space-between; gap: calc(16 * var(--u)); }
-.dash3-foot > * { flex: 1 1 auto; min-width: 0; }
-.dash3-foot > * + * { flex: none; width: calc(205 * var(--u)); }
-
-/* Default / Default+: every size comes from the page (--u = 1px of a 1600x900 page), never from the
-   text. The scoreboard rows use half-columns of the chart grid below (--n columns), so edges line up. */
-.dash2 { container-type: size; width: 100%; overflow: hidden; background: #181b24; color: #c8cdd6; }
-.dash2-in { --u: min(100cqw / 1600, 100cqh / 900); --g: 6px; box-sizing: border-box; height: 100%; padding: 8px 12px 4px; display: grid; gap: var(--g);
-  grid-template: minmax(0, 314fr) minmax(0, 130fr) minmax(0, 444fr) auto / minmax(0, 1fr); /* scoreboard 50% */ line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.dash2-row { display: grid; gap: var(--g); grid-template-columns: repeat(calc(var(--n) * 2), minmax(0, 1fr)); min-height: 0; }
-/* Time zones take only what their longest line needs; the two channels share the rest. */
-.dash2-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) calc(284 * var(--u)); }
-.dash2-n5 .dash2-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) calc(230 * var(--u)); }
-.dash2-charts { display: grid; gap: var(--g); grid-template: repeat(2, minmax(0, 1fr)) / repeat(var(--n), minmax(0, 1fr)); min-height: 0; }
-.dash2-card { box-sizing: border-box; min-width: 0; min-height: 0; overflow: hidden; background: #0f1117; border: 1px solid #2a2d38; border-radius: 10px; }
-.dash2-ch { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; padding: calc(16 * var(--u)) calc(14 * var(--u)) calc(14 * var(--u)); border-color: var(--ch); background: color-mix(in srgb, var(--ch) 9%, #181b24); text-shadow: 1px 1px 3px rgb(0 0 0 / .5); }
-.dash2-head { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, 1fr) calc(184 * var(--u)); gap: calc(12 * var(--u)); align-items: center; }
-.dash2-head img { display: block; box-sizing: border-box; width: 100%; aspect-ratio: 1; border-radius: 50%; border: 2px solid var(--ch); object-fit: cover; box-shadow: 2px 3px 5px rgb(0 0 0 / .45); }
-.dash2-name { display: flex; align-items: center; gap: calc(7 * var(--u)); font-size: calc(50 * var(--u)); font-weight: 700; color: var(--ch); }
-.dash3 .dash2-name { font-size: calc(37 * var(--u)); }
-.dash2:not(.dash2-n5) .dash2-name { font-size: calc(46 * var(--u)); gap: calc(5 * var(--u)); }
-.dash2:not(.dash2-n5) .dash2-name span { font-size: calc(26 * var(--u)); }
-.dash2-name span { font-size: calc(28 * var(--u)); }
-.dash2-spark { width: calc(200 * var(--u)); max-width: 100%; margin-top: calc(6 * var(--u)); }
-.dash2-rates { display: grid; gap: calc(6 * var(--u)); font-size: calc(20 * var(--u)); text-shadow: none; }
-.dash2-rates > div { display: grid; grid-template-columns: calc(76 * var(--u)) minmax(0, 1fr); }
-.dash2-rates b { font-weight: 700; }
-.dash2-rates > .dash2-aud { display: block; font-size: calc(15 * var(--u)); padding-top: calc(3 * var(--u)); }
-.dash2-aud small { font-size: calc(12 * var(--u)); }
-.dash2-dim { color: #9ca3af; }
-.dash2-count { align-self: center; text-align: center; line-height: 1; font-weight: 800; font-size: calc(97 * var(--u)); }
-.dash2-n5 .dash2-count { font-size: calc(102 * var(--u)); }
-/* Nine digits (either channel at 100M): both counts step down together. */
-.dash-9 .dash2-count { font-size: calc(87 * var(--u)); }
-.dash-9.dash2-n5 .dash2-count { font-size: calc(92 * var(--u)); }
-.dash2-subs { text-align: center; color: #9ca3af; font-size: calc(21 * var(--u)); }
-.dash2-tz { display: flex; flex-direction: column; justify-content: space-between; padding: calc(13 * var(--u)) calc(18 * var(--u)); }
-.dash2-tz { font-size: calc(26 * var(--u)); }
-.dash2-tz b { font-weight: 600; }
-.dash2-tz > .dash2-spd { border-top: 1px solid #2a2d38; padding-top: calc(9 * var(--u)); }
-.dash2-spd > span { display: block; font-size: calc(15 * var(--u)); color: #9ca3af; }
-.dash2-spd > b { font-weight: 700; font-size: calc(23 * var(--u)); }
-.dash2-n5 .dash2-tz { padding-inline: calc(14 * var(--u)); font-size: calc(21 * var(--u)); }
-.dash2-gap { display: grid; place-content: center; justify-items: center; gap: calc(5 * var(--u)); }
-.dash2-gap > span { font-size: calc(18 * var(--u)); color: #9ca3af; }
-.dash2-gap > b { font-size: calc(62 * var(--u)); font-weight: 800; line-height: 1; }
-.dash2-n5 .dash2-gap > b { font-size: calc(54 * var(--u)); }
-.dash2-mile { display: grid; align-content: center; padding: 0 calc(16 * var(--u)); }
-.dash2-mile > * { --u: calc(1.2 * min(100cqw / 1600, 100cqh / 900)); }
-.dash2-ahead { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr); padding: 0 calc(14 * var(--u)); }
-.dash2-ahead > div { display: grid; align-content: center; gap: calc(3 * var(--u)); min-width: 0; }
-.dash2-ahead > div + div { border-left: 1px solid #2a2d38; padding-left: calc(14 * var(--u)); margin: calc(10 * var(--u)) 0; gap: calc(3 * var(--u)); }
-.dash2-ahead .l { font-size: calc(13.5 * var(--u)); color: #9ca3af; }
-.dash2-ahead .v { font-size: calc(19 * var(--u)); font-weight: 700; }
-.dash2-ahead .n { font-size: calc(19 * var(--u)); font-weight: 700; }
-.dash2-ahead .t { font-size: calc(15 * var(--u)); color: #9ca3af; }
-.dash2-n5 .dash2-ahead { --ex: 12.5; padding: 0 calc(10 * var(--u)); }
-.dash2-n5 .dash2-ahead > div + div { padding-left: calc(8 * var(--u)); }
-.dash2-n5 .dash2-ahead .l { font-size: calc(11.5 * var(--u)); }
-.dash2-n5 .dash2-ahead .v { font-size: calc(16 * var(--u)); }
-.dash2-n5 .dash2-ahead .n { font-size: calc(16 * var(--u)); }
-.dash2-n5 .dash2-ahead .t { font-size: calc(12 * var(--u)); }
-.dash-card-controls { opacity: 0; transition: opacity 120ms ease; }
-.dash-card:hover .dash-card-controls, .dash-card-controls:has(:focus-visible) { opacity: 1; }
-@media (hover: none) { .dash-card-controls { opacity: 1; } }
-`;
-if (typeof document !== "undefined" && !document.getElementById("dash-explore-css")) {
-  const s = document.createElement("style");
-  s.id = "dash-explore-css";
-  s.textContent = _exploreCss;
-  document.head.appendChild(s);
-}
-const DashChartCard = React.memo(({title,children,dc,controls,onExpand}) => {
-  const d = dc || DC;
+// LAYOUT: Dashboard card - see LAYOUTS.md
+const DashChartCard = React.memo(({title,children,extra,onExpand}) => {
   const onClick = onExpand ? (e) => {
-    if (e.target.closest("button")) return;
+    if (e.target.closest("button, input, select")) return;
     onExpand(e.currentTarget.getBoundingClientRect());
   } : undefined;
   return (
-  <div onClick={onClick} className={onExpand ? "dash-card dash-explore" : "dash-card"} style={{background:d.CARD,border:"1px solid "+d.BORDER,borderRadius:10,padding:"14px 10px 6px 10px",flex:1,minWidth:0,minHeight:0,overflow:"hidden",display:"flex",flexDirection:"column"}}>
-    {onExpand && <div className="dash-explore-hint">Click to explore</div>}
-    <div style={{padding:"0 6px",marginBottom:6,display:"flex",alignItems:"center",justifyContent:"space-between"}}>
-      <span style={{color:d.TEXT,fontWeight:700,fontSize:14,letterSpacing:"0.02em"}}>{title}</span>
-      {controls && <div className="dash-card-controls" style={{display:"flex",alignItems:"center",gap:3}}>{controls}</div>}
+  <div onClick={onClick} className="dash-card" data-expandable={onExpand ? "" : undefined} title={onExpand ? "Click to explore" : undefined}>
+    <div className="dash-card-head">
+      <h3 className="dash-card-title ui-ellipsis" title={title}>{title}</h3>
+      {extra && <span className="dash-card-tools">{extra}</span>}
+      {onExpand && <Btn variant="chip" icon="expand" label={"Explore " + title} title="Explore"
+        onClick={(e) => onExpand(e.currentTarget.closest(".dash-card").getBoundingClientRect())}/>}
     </div>
-    <div style={{flex:1,minHeight:0}}>{children}</div>
+    <div className="dash-card-body">{children}</div>
   </div>
   );
 });
+// A chart card's option: pass `on` for a toggle.
+const DashChip = (props) => <Btn variant="chip" {...props}/>;
 
 // - Chart Explorer overlay -
 const EXPAND_MS = 320;
@@ -4866,7 +4769,7 @@ const DashExpandOverlay = ({ rect, top, closing, onClose, onClosed, children }) 
         transform: open ? "none" : collapsed,
         opacity: open ? 1 : 0,
         transition: `transform ${EXPAND_MS}ms ${EXPAND_EASE}, opacity ${Math.round(EXPAND_MS * 0.7)}ms ease`,
-        display: "flex", borderRadius: 12, boxShadow: "0 24px 70px rgba(0,0,0,0.6)",
+        display: "flex", boxShadow: "0 24px 70px rgba(0,0,0,0.6)",
       }}>
         {children}
       </div>
@@ -5339,7 +5242,7 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
       _p2(dt.getUTCHours()) + ":" + _p2(dt.getUTCMinutes()) + ":" + _p2(dt.getUTCSeconds()) + " " + _dispTzLabel(hover.t);
     const flip = hover.x > size.w - 240;
     tip = (
-      <div style={{ position: "absolute", top: EXP_PAD.t + 8, left: flip ? undefined : hover.x + 14, right: flip ? size.w - hover.x + 14 : undefined, background: "#1e2130", border: "1px solid " + d.BORDER, borderRadius: 6, padding: "8px 12px", fontSize: 12, pointerEvents: "none", whiteSpace: "nowrap" }}>
+      <div style={{ position: "absolute", top: EXP_PAD.t + 8, left: flip ? undefined : hover.x + 14, right: flip ? size.w - hover.x + 14 : undefined, background: "#1e2130", border: "1px solid " + d.BORDER, padding: "8px 12px", fontSize: 12, pointerEvents: "none", whiteSpace: "nowrap" }}>
         <div style={{ color: d.DIM, marginBottom: 4 }}>{label}</div>
         {hoverVals.map((v, i) => (
           <div key={i} style={{ color: lines[i].color, fontWeight: 600 }}>
@@ -5354,17 +5257,17 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
   const resLabel = !geo ? "" : geo.secPerPx <= 1 ? "every second" : geo.secPerPx <= EXP_BASE ? "every second (" + _expFmtSpan(geo.secPerPx) + "/px)" : "min/max per px (" + _expFmtSpan(geo.secPerPx) + "/px)";
 
   return (
-    <div style={{ background: d.CARD, border: "1px solid " + d.BORDER, borderRadius: 12, flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+    <div style={{ background: d.CARD, border: "1px solid " + d.BORDER, flex: 1, minWidth: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 14, padding: "12px 16px 8px 16px", flexWrap: "wrap" }}>
         {charts && onPickChart
           ? <select value={chartKey} onChange={e => { onPickChart(e.target.value); e.target.blur(); }}
-              style={{ background: d.CARD, color: d.TEXT, fontWeight: 700, fontSize: 17, fontFamily: "inherit", border: "1px solid " + d.BORDER, borderRadius: 6, padding: "2px 6px", cursor: "pointer", outline: "none" }}>
+              style={{ background: d.CARD, color: d.TEXT, fontWeight: 700, fontSize: 17, fontFamily: "inherit", border: "1px solid " + d.BORDER, padding: "2px 6px", cursor: "pointer", outline: "none" }}>
               {charts.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}
             </select>
           : <span style={{ color: d.TEXT, fontWeight: 700, fontSize: 17 }}>{spec.title}</span>}
         {lines.map((l) => (
           <span key={l.name} style={{ color: d.DIM, fontSize: 12 }}>
-            <span style={{ display: "inline-block", width: 12, height: 3, background: l.color, borderRadius: 2, marginRight: 6, verticalAlign: "middle" }}/>{l.name}
+            <span style={{ display: "inline-block", width: 12, height: 3, background: l.color, marginRight: 6, verticalAlign: "middle" }}/>{l.name}
           </span>
         ))}
         <span style={{ color: d.TEXT, fontSize: 13, fontVariantNumeric: "tabular-nums" }}>{_expFmtRange(view[0], view[1])}</span>
@@ -5415,7 +5318,7 @@ const DashTooltip =({active,payload,label,fmtMode,dc,flare,flareDark,audits,audi
   const datePart = dt.toLocaleDateString("en-US",{timeZone:"UTC",month:"short",day:"numeric"});
   const timePart = dt.toLocaleTimeString("en-US",{timeZone:"UTC",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
   return (
-    <div style={{background:bg,border:"1px solid "+d.BORDER,borderRadius:6,padding:"8px 12px",fontSize:12,boxShadow:shadow}}>
+    <div style={{background:bg,border:"1px solid "+d.BORDER,borderRadius:flare?6:0,padding:"8px 12px",fontSize:12,boxShadow:shadow}}>
       <div style={{color:d.DIM,marginBottom:4}}>{datePart+" "+timePart}</div>
       {payload.map((p,i)=>(
         <div key={i} style={{color:p.color,fontWeight:600}}>{p.name}: {fmt(p.value,fmtMode)}</div>
@@ -5426,7 +5329,7 @@ const DashTooltip =({active,payload,label,fmtMode,dc,flare,flareDark,audits,audi
 };
 
 // LAYOUT: Dashboard PDP/TS milestone - see LAYOUTS.md
-const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flareDark,duration=0,seekToken=0,altLayout=false}) => {
+const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flareDark,duration=0,seekToken=0,defaultLayout=false}) => {
   const pdpDisp = pdpSubs ?? null;
   const tsDisp  = tsSubs  ?? null;
   const d = dc || DC;
@@ -5478,7 +5381,7 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
     const radius=roundTop?"8px 8px 0 0":"0 0 8px 8px";
     return (
       <div style={{background:barBg,borderRadius:radius,height:barH,overflow:"hidden",width:"100%",position:"relative"}}>
-        <div style={{width:"100%",height:"100%",borderRadius:radius,background:`linear-gradient(90deg,${gradStart},${color})`,boxShadow:`0 0 8px ${color}4d`,transformOrigin:"left",transform:`scaleX(${pct/100})`,transition:duration?`transform ${duration}ms linear`:undefined}}/>
+        <div style={{width:"100%",height:"100%",borderRadius:radius,background:`linear-gradient(90deg,${gradStart},${color})`,boxShadow:flare?`0 0 8px ${color}4d`:undefined,transformOrigin:"left",transform:`scaleX(${pct/100})`,transition:duration?`transform ${duration}ms linear`:undefined}}/>
         <div style={{position:"absolute",top:0,left:barSide,height:"100%",display:"flex",alignItems:"center",fontSize:barFs,fontWeight:700,color:barLabelColor,textShadow:barLabelShadow}}>
           {label} -> {next!=null?(next/1e6).toFixed(0)+"M":"\u2014"}
         </div>
@@ -5491,7 +5394,7 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
   const pdpEta=etaDate(pdpSubs,pdpDaily), tsEta=etaDate(tsSubs,tsDaily);
   const pdpNext=pdpSubs!=null?nextMs(pdpSubs):null, tsNext=tsSubs!=null?nextMs(tsSubs):null;
 
-  if (altLayout) {
+  if (defaultLayout) {
     const altBarH = 10;
     const rows = [
       {name:"PewDiePie", val:pdpDisp, color:d.PDP, gradStart:pdpGradStart, eta:pdpEta, next:pdpNext},
@@ -5509,7 +5412,7 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
                 <span style={{color}}>{name}</span>{" to "}{next!=null?(next/1e6).toFixed(0)+"M":"-"}
               </div>
               <div style={{flex:1,height:altBarH,background:barBg,borderRadius:altBarH/2,overflow:"hidden",position:"relative",minWidth:0,outline:"1px solid rgba(255,255,255,0.4)"}}>
-                <div style={{width:"100%",height:"100%",borderRadius:altBarH/2,background:`linear-gradient(90deg,${gradStart},${color})`,boxShadow:`0 0 8px ${color}4d`,transformOrigin:"left",transform:`scaleX(${pct/100})`,transition:duration?`transform ${duration}ms linear`:undefined}}/>
+                <div style={{width:"100%",height:"100%",borderRadius:altBarH/2,background:`linear-gradient(90deg,${gradStart},${color})`,transformOrigin:"left",transform:`scaleX(${pct/100})`,transition:duration?`transform ${duration}ms linear`:undefined}}/>
                 <div style={{position:"absolute",top:0,right:6,height:"100%",display:"flex",alignItems:"center",fontSize:9,fontWeight:600,color:barLabelColor,textShadow:barLabelShadow,fontVariantNumeric:"tabular-nums"}}>
                   {(Math.floor(pct*10)/10).toFixed(1)}%
                 </div>
@@ -5559,7 +5462,7 @@ const GAIN_CHARTS = [
   [12,   7*24,  "12hr Gain", 1800000],
   [24,   14*24, "24hr Gain", null],
   [48,   30*24, "48hr Gain", null],
-  [1/60, 1,     "1min Gain / 1hr",   -1],   // index 6: alt layout
+  [1/60, 1,     "1min Gain / 1hr",   -1],   // index 6: Default layout
   [1/3600, 1/60, "1s Gain / 1min",   -0.5], // index 7: per-second mode (1s gain, 1min span, ~1s step)
   [5/60, 1,     "5min Gain / 1hr",   -5],   // index 8: 5min lookback (toggle from ci=1)
   [5/3600, 1/60, "5s Gain / 1min",   -0.5], // index 9: per-second mode, 5s lookback (Default layout toggle)
@@ -6152,14 +6055,16 @@ export default function SocialBladeLive() {
   // Default layout's short gain chart lookback multiplier: 1 | 5 | 10. Shared by the
   // 1min chart (minutes) and the /sec chart (seconds), so 10m <-> 10s etc. stay linked.
   const [dashDefGainLb, setDashDefGainLb] = useState(() => _ss.dashDefGainLb ?? 1);
-  // Dashboard chart layout: 0 = Default, 1 = Default+, 2 = Alt (former Normal).
-  // dashAltLayout gates the alt renderer (layouts 0 and 1); dashAltPlus enables
-  // the extra ci0/ci1 columns (layout 1). Layout 2 uses renderNormalDashboard.
-  // Migrates boolean _ss.dashAltLayout on first load.
+  // Dashboard chart layout, named as in the Layout menu: 0 = Default, 1 = Default+, 2 = Alt.
+  // Code names follow the menu: Default/Default+ -> renderDefaultDashboard, dashDefaultChannel,
+  // .dash-def-* classes (dashDefaultLayout = layouts 0 and 1; dashDefaultPlus adds the extra
+  // ci0/ci1 columns of layout 1). Alt -> renderAltDashboard, dashAltChannel, .dash-left /
+  // .dash-gap classes. (`_alt*` helpers and `ALT_*` elsewhere are the Alt Scenario data mode,
+  // not this layout.) Migrates the legacy boolean _ss.dashAltLayout on first load.
   const [dashLayout, setDashLayout] = useState(() => _ss.dashLayout != null ? _ss.dashLayout : (_ss.dashAltLayout ? 1 : 0));
-  const dashAltLayout = dashLayout < 2;
-  const dashAltPlus = dashLayout === 1;
-  const altDenseCharts = false; // alt dense charts removed
+  const dashDefaultLayout = dashLayout < 2;
+  const dashDefaultPlus = dashLayout === 1;
+  const defDenseCharts = false; // Default layout's dense charts removed
   // Dashboard "Filter Audits": for the short gain charts (1min/10min/1hr) strip
   // audit jumps out of the growth (organic-only delta) and mark each audit with
   // a faint dotted vertical line in the channel's colour.
@@ -6520,26 +6425,33 @@ export default function SocialBladeLive() {
   const rdLerp = speedMode === "1m" && !isRTMode;
   const rdAt = rdLerp ? realDataAtLerp : realDataAt;
 
-  const pdp1hData = useMemo(() => {
-    const pts = [];
-    for (let t = tMinPdp1h; t <= pdpTime; t += 1000) {
-      const rd = rdAt(t); if (rd) pts.push({ t, pt: rd.pdp });
-    }
-    return pts;
-  }, [tMinPdp1h, pdpTime, realDataReady, rdLerp]);
+  // SocialBlade chart data is only built while that view is showing (the other views never
+  // read it); switching back rebuilds it in full on the first render.
+  const _sbOn = view === "socialblade";
 
-  const ts1hData = useMemo(() => {
+  // SB 1hr series (as in SCENARIO): one exact sample per counter update interval on a fixed
+  // grid, so every point but the live end stays put from frame to frame, plus the live end
+  // point. The grid starts one step before the window so the left edge has no gap.
+  const _sb1hStep = Math.max(1, Math.round(rtPeriodSec)) * 1000;
+  const _sb1hSeries = (tMin, tEnd, key, val) => {
     const pts = [];
-    for (let t = tMinTs1h; t <= tsTime; t += 1000) {
-      const rd = rdAt(t); if (rd) pts.push({ t, tt: rd.ts });
+    for (let t = Math.floor(tMin / _sb1hStep) * _sb1hStep; t < tEnd; t += _sb1hStep) {
+      const rd = realDataAt(t); if (rd) pts.push({ t, [key]: val(rd) });
     }
+    const rdEnd = rdAt(tEnd); if (rdEnd) pts.push({ t: tEnd, [key]: val(rdEnd) });
     return pts;
-  }, [tMinTs1h, tsTime, realDataReady, rdLerp]);
+  };
+
+  const pdp1hData = useMemo(() => _sbOn ? _sb1hSeries(tMinPdp1h, pdpTime, "pt", rd => rd.pdp) : [],
+    [_sbOn, tMinPdp1h, pdpTime, _sb1hStep, realDataReady, rdLerp]);
+
+  const ts1hData = useMemo(() => _sbOn ? _sb1hSeries(tMinTs1h, tsTime, "tt", rd => rd.ts) : [],
+    [_sbOn, tMinTs1h, tsTime, _sb1hStep, realDataReady, rdLerp]);
 
   // YT Music 1hr series for the SB V2 Music block (AltScen only).
   const tMinMusic1h = Math.max(MUSIC_RAW.length ? MUSIC_RAW[0].t : 0, curTime - HOUR_MS);
   const music1hData = useMemo(() => {
-    if (!MUSIC_RAW.length) return [];
+    if (!_sbOn || !MUSIC_RAW.length) return [];
     if (curTime < MUSIC_RAW[0].t || curTime > MUSIC_RAW[MUSIC_RAW.length - 1].t) return [];
     if (useNoise) return buildChannelNoisyWindow('music', 'mt', rtPeriodSec, tMinMusic1h, curTime);
     const pts = [];
@@ -6548,15 +6460,10 @@ export default function SocialBladeLive() {
       if (v != null) pts.push({ t, mt: v });
     }
     return pts;
-  }, [tMinMusic1h, curTime, useNoise, rtPeriodSec, realDataReady]);
+  }, [_sbOn, tMinMusic1h, curTime, useNoise, rtPeriodSec, realDataReady]);
 
-  const gap1hData = useMemo(() => {
-    const pts = [];
-    for (let t = tMinGap1h; t <= gapTime; t += 1000) {
-      const rd = rdAt(t); if (rd) pts.push({ t, g: rd.pdp - rd.ts });
-    }
-    return pts;
-  }, [tMinGap1h, gapTime, realDataReady, rdLerp]);
+  const gap1hData = useMemo(() => _sbOn ? _sb1hSeries(tMinGap1h, gapTime, "g", rd => rd.pdp - rd.ts) : [],
+    [_sbOn, tMinGap1h, gapTime, _sb1hStep, realDataReady, rdLerp]);
 
   // Power-of-2 step in ms, sampled by the data actually in the window
   // (down to its 1s resolution), at any speed. Stable across small span
@@ -6573,6 +6480,7 @@ export default function SocialBladeLive() {
   const _gap1dKey = Math.floor(gapTime / _gap1dQuantum);
 
   const gap1dData = useMemo(() => {
+    if (!_sbOn) return [];
     const tEnd = _gap1dKey * _gap1dQuantum;
     const pts = [];
     const tFirst = Math.ceil(tMinGap1d / _gap1dStep) * _gap1dStep;
@@ -6580,7 +6488,7 @@ export default function SocialBladeLive() {
       const rd = realDataAt(t); if (rd) pts.push({ t, g: rd.pdp - rd.ts });
     }
     return pts;
-  }, [tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, realDataReady]);
+  }, [_sbOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, realDataReady]);
 
   // In Real Data mode the hist chart shows a rolling sbGapWin-day window ending at
   // curTime, or with sbGapWin = 0 runs from the latest fixed reset point (SB_GAP_RESETS).
@@ -6599,6 +6507,7 @@ export default function SocialBladeLive() {
   const _histKey = Math.floor(gapTime / _histQuantum);
 
   const histGapData = useMemo(() => {
+    if (!_sbOn) return [];
     const tStart = _histTStart;
     const tEnd = _histKey * _histQuantum;
     const pts = [];
@@ -6609,7 +6518,7 @@ export default function SocialBladeLive() {
     const rdEnd = realDataAt(tEnd);
     if (rdEnd) pts.push({ t: tEnd, g: rdEnd.pdp - rdEnd.ts });
     return pts;
-  }, [_histTStart, _histKey, _histQuantum, _histStep, realDataReady]);
+  }, [_sbOn, _histTStart, _histKey, _histQuantum, _histStep, realDataReady]);
 
   const getRange = (data, keys, tMin, tMax, extra) => {
     let lo = Infinity, hi = -Infinity;
@@ -6673,7 +6582,7 @@ export default function SocialBladeLive() {
     return music - (ch === 'pdp' ? rd.pdp : rd.ts);
   };
   const _musicGapRange = (ch, t0, tEnd, step, gridded) => {
-    if (!MUSIC_RAW.length) return [];
+    if (!_sbOn || !MUSIC_RAW.length) return [];
     const pts = [];
     for (let t = gridded ? Math.ceil(t0 / step) * step : t0; t < tEnd; t += step) {
       const g = _musicGapSample(t, ch);
@@ -6685,17 +6594,17 @@ export default function SocialBladeLive() {
   };
   const _musicStep1h = (useNoise ? Math.max(1, Math.round(rtPeriodSec)) : 60) * 1000;
   const musicPdpGap1hData = useMemo(() => _musicGapRange('pdp', tMinGap1h, gapTime, _musicStep1h, true),
-    [tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
+    [_sbOn, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
   const musicTsGap1hData = useMemo(() => _musicGapRange('ts', tMinGap1h, gapTime, _musicStep1h, true),
-    [tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
+    [_sbOn, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
   const musicPdpGap1dData = useMemo(() => _musicGapRange('pdp', tMinGap1d, _gap1dKey * _gap1dQuantum, _gap1dStep, true),
-    [tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
+    [_sbOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
   const musicTsGap1dData = useMemo(() => _musicGapRange('ts', tMinGap1d, _gap1dKey * _gap1dQuantum, _gap1dStep, true),
-    [tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
+    [_sbOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
   const musicPdpHistGapData = useMemo(() => _musicGapRange('pdp', _histTStart, _histKey * _histQuantum, _histStep, false),
-    [_histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
+    [_sbOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
   const musicTsHistGapData = useMemo(() => _musicGapRange('ts', _histTStart, _histKey * _histQuantum, _histStep, false),
-    [_histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
+    [_sbOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
   const ticksPdp1h = useMemo(() => getSbTimeTicks(tMinPdp1h, pdpTime, 521), [tMinPdp1h, pdpTime, dispTz]);
   const ticksTs1h  = useMemo(() => getSbTimeTicks(tMinTs1h, tsTime, 541),  [tMinTs1h, tsTime, dispTz]);
   const ticksGap1h = useMemo(() => get15MinTicks(tMinGap1h, gapTime), [tMinGap1h, gapTime]);
@@ -6725,16 +6634,22 @@ export default function SocialBladeLive() {
   // compute (rAF loop animating bounds that change every frame). Past 100x,
   // bypass smoothing entirely - domain snaps directly to target.
   const smoothDur = 500 / Math.max(1, effectiveMult);
+  // The SocialBlade bounds snap on the first render after switching back to that view, so
+  // they don't ease in from the empty-data domain they held while it was hidden.
+  const _sbWasOn = useRef(_sbOn);
+  const _sbSettled = _sbOn && _sbWasOn.current;
+  _sbWasOn.current = _sbOn;
   const smoothEnabled = isRTMode && playing && effectiveMult <= 100;
+  const sbSmoothEnabled = smoothEnabled && _sbSettled;
   // 1hr total charts: when Real Bounds is on, the round domain is computed HERE
   // (roundDomain) and eased by useSmoothBounds - handing recharts 'auto' instead
   // would re-pick the bounds instantly, so threshold crossings snapped the whole
   // chart with no transition (the gap sparklines' eased look was missing).
-  const _sDomPdp1h   = useSmoothBounds(roundDomain(domPdp1h),   smoothDur, smoothEnabled);
-  const _sDomTs1h    = useSmoothBounds(roundDomain(domTs1h),    smoothDur, smoothEnabled);
-  const sDomMusic1h  = useSmoothBounds(roundDomain(domMusic1h), smoothDur, smoothEnabled);
-  const _sDomGap1h   = useSmoothBounds(roundDomain(domGap1h),   smoothDur, smoothEnabled);
-  const _sDomGap1d   = useSmoothBounds(roundDomain(domGap1d),   smoothDur, smoothEnabled);
+  const _sDomPdp1h   = useSmoothBounds(roundDomain(domPdp1h),   smoothDur, sbSmoothEnabled);
+  const _sDomTs1h    = useSmoothBounds(roundDomain(domTs1h),    smoothDur, sbSmoothEnabled);
+  const sDomMusic1h  = useSmoothBounds(roundDomain(domMusic1h), smoothDur, sbSmoothEnabled);
+  const _sDomGap1h   = useSmoothBounds(roundDomain(domGap1h),   smoothDur, sbSmoothEnabled);
+  const _sDomGap1d   = useSmoothBounds(roundDomain(domGap1d),   smoothDur, sbSmoothEnabled);
   // SB V2 Music gap sparklines (Music/PDP, or Music/TS once TS leads): same rounded,
   // eased bounds as the PDP/TS gap charts.
   const _musicVsTs = !ALT_SCEN || curTime >= TS_LEAD_TS;   // matches showTsOverMode
@@ -6742,8 +6657,8 @@ export default function SocialBladeLive() {
     [_musicVsTs, musicTsGap1hData, musicPdpGap1hData, tMinGap1h, gapTime]);
   const domMusicGap1d = useMemo(() => getRange(_musicVsTs ? musicTsGap1dData : musicPdpGap1dData, ["g"], tMinGap1d, gapTime, null),
     [_musicVsTs, musicTsGap1dData, musicPdpGap1dData, tMinGap1d, gapTime]);
-  const sDomMusicGap1h = useSmoothBounds(roundDomain(domMusicGap1h), smoothDur, smoothEnabled);
-  const sDomMusicGap1d = useSmoothBounds(roundDomain(domMusicGap1d), smoothDur, smoothEnabled);
+  const sDomMusicGap1h = useSmoothBounds(roundDomain(domMusicGap1h), smoothDur, sbSmoothEnabled);
+  const sDomMusicGap1d = useSmoothBounds(roundDomain(domMusicGap1d), smoothDur, sbSmoothEnabled);
   // SB 60min total charts: plain x domains (the useSmoothBounds x-easing is not used).
   const sXPdp1h   = [tMinPdp1h, pdpTime];
   const sXTs1h    = [tMinTs1h, tsTime];
@@ -7033,22 +6948,27 @@ export default function SocialBladeLive() {
   }, [speedMode, playing, reverse, mult, effectiveMaxIdx, desyncEff, isDyn, appMode, rtInterval]);
 
   // - Clock ticker: advances every wall-clock second by 1 data-second x mult -
-  const [clockTime, setClockTime] = useState(curTime);
+  // Non-RT (or paused) the clock is curTime itself, derived in render: keeping it in state cost
+  // a second render and an interval re-subscribe on every rAF frame.
+  const _rtClockOn = isRTSpeedMode(speedMode) && playing;
+  const [rtClock, setRtClock] = useState(curTime);
+  const rtClockLive = useRef(false);   // rtClock has been synced since RT playback started
   const clockPrev = useRef({ t: curTime, seek: seekToken });
   useEffect(() => {
     const prev = clockPrev.current;
     clockPrev.current = { t: curTime, seek: seekToken };
-    // Non-RT: sync directly to curTime every render
-    if (!isRTSpeedMode(speedMode) || !playing) { setClockTime(curTime); return; }
+    if (!_rtClockOn) { rtClockLive.current = false; return; }
     // RT: tick every wall-clock second. A pan moves the clock by the pan itself, keeping the
     // seconds already counted since the last counter tick.
-    if (seekToken !== prev.seek) setClockTime(c => c + (curTime - prev.t));
-    else setClockTime(curTime);
+    if (rtClockLive.current && seekToken !== prev.seek) setRtClock(c => c + (curTime - prev.t));
+    else setRtClock(curTime);
+    rtClockLive.current = true;
     const iv = setInterval(() => {
-      setClockTime(prev => prev + (reverse ? -1000 : 1000) * effectiveMultRef.current);
+      setRtClock(prev => prev + (reverse ? -1000 : 1000) * effectiveMultRef.current);
     }, 1000);
     return () => clearInterval(iv);
-  }, [speedMode, playing, reverse, mult, curTime, seekToken]);
+  }, [_rtClockOn, reverse, mult, curTime, seekToken]);
+  const clockTime = (_rtClockOn && rtClockLive.current) ? rtClock : curTime;
 
   // - Display values -
   // RT modes get values from the rtDisplay state (set by the RT tick).
@@ -7840,11 +7760,11 @@ export default function SocialBladeLive() {
   const _altGain1hBucket = _altBucketFor(gainCharts[6][1] * HOUR_MS);
   const _altGain24hBucket = _altBucketFor(gainCharts[2][1] * HOUR_MS);
   const _altGainDashBucket = _altBucketFor(gainCharts[4][1] * HOUR_MS);
-  // Alt+ extra columns: ci0 (1min gain / 10min gap) and ci1 (10min gain / 1hr gap).
+  // Default+ extra columns: ci0 (1min gain / 10min gap) and ci1 (10min gain / 1hr gap).
   const _altGap10mBucket  = _altBucketFor(gainCharts[0][1] * HOUR_MS);   // 10min window
   const _altGain10mBucket = _altBucketFor(gainCharts[0][1] * HOUR_MS);   // 10min window (ci0)
   const _altPerSecBucket  = _altBucketFor(gainCharts[7][1] * HOUR_MS);   // 1min window (ci7, per-second step)
-  // ci1's window is 1hr - it reuses _altGain1hBucket (gain) and altGap1hData (gap).
+  // ci1's window is 1hr - it reuses _altGain1hBucket (gain) and denseGap1hData (gap).
   // ci3 (12h gain / 7d) and ci5 (48h gain / 30d) buckets for standard layout in Real Data mode.
   const _altGain12hBucket = _altBucketFor(gainCharts[3][1] * HOUR_MS);
   const _altGain48hBucket = _altBucketFor(gainCharts[5][1] * HOUR_MS);
@@ -7957,111 +7877,108 @@ export default function SocialBladeLive() {
       .filter(Boolean);
   };
 
-  const altGap1hData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltLayout || !altDenseCharts) return [];
+  const denseGap1hData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultLayout || !defDenseCharts) return [];
     return _altBuildGapData(_altGap1hBucket, MINUTE);
-  }, [view, dashShowCharts, dashAltLayout, altDenseCharts, _altGap1hBucket.key, _altGap1hBucket.quantum, _altGap1hBucket.step, _altGap1hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultLayout, defDenseCharts, _altGap1hBucket.key, _altGap1hBucket.quantum, _altGap1hBucket.step, _altGap1hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
 
-  const altGap24hData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltLayout || !altDenseCharts) return [];
+  const denseGap24hData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultLayout || !defDenseCharts) return [];
     return _altBuildGapData(_altGap24hBucket, 5 * MINUTE);
-  }, [view, dashShowCharts, dashAltLayout, altDenseCharts, _altGap24hBucket.key, _altGap24hBucket.quantum, _altGap24hBucket.step, _altGap24hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultLayout, defDenseCharts, _altGap24hBucket.key, _altGap24hBucket.quantum, _altGap24hBucket.step, _altGap24hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
 
-  const altTotalData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltLayout || !altDenseCharts) return [];
+  const denseTotalData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultLayout || !defDenseCharts) return [];
     return _altBuildTotalData(_altDashBucket, 15 * MINUTE);
-  }, [view, dashShowCharts, dashAltLayout, altDenseCharts, dashWin, _altDashBucket.key, _altDashBucket.quantum, _altDashBucket.step, _altDashBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultLayout, defDenseCharts, dashWin, _altDashBucket.key, _altDashBucket.quantum, _altDashBucket.step, _altDashBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
 
-  const altGain1hData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltLayout || !altDenseCharts) return [];
+  const denseGain1hData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultLayout || !defDenseCharts) return [];
     return _altBuildGainData(_altGain1hBucket, 6, MINUTE);
-  }, [view, dashShowCharts, dashAltLayout, altDenseCharts, _altGain1hBucket.key, _altGain1hBucket.quantum, _altGain1hBucket.step, _altGain1hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultLayout, defDenseCharts, _altGain1hBucket.key, _altGain1hBucket.quantum, _altGain1hBucket.step, _altGain1hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
 
-  const altGain24hData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltLayout || !altDenseCharts) return [];
+  const denseGain24hData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultLayout || !defDenseCharts) return [];
     return _altBuildGainData(_altGain24hBucket, 2, 5 * MINUTE);
-  }, [view, dashShowCharts, dashAltLayout, altDenseCharts, _altGain24hBucket.key, _altGain24hBucket.quantum, _altGain24hBucket.step, _altGain24hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultLayout, defDenseCharts, _altGain24hBucket.key, _altGain24hBucket.quantum, _altGain24hBucket.step, _altGain24hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
 
-  const altGainDashData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltLayout || !altDenseCharts) return [];
+  const denseGainDashData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultLayout || !defDenseCharts) return [];
     return _altBuildGainData(_altGainDashBucket, 4, 15 * MINUTE);
-  }, [view, dashShowCharts, dashAltLayout, altDenseCharts, dashWin, _altGainDashBucket.key, _altGainDashBucket.quantum, _altGainDashBucket.step, _altGainDashBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultLayout, defDenseCharts, dashWin, _altGainDashBucket.key, _altGainDashBucket.quantum, _altGainDashBucket.step, _altGainDashBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
 
-  // Alt+ only: ci0 (1min gain / 10min window) and ci1 (10min gain / 1hr window).
-  const altGain10mData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltPlus || !altDenseCharts) return [];
+  // Default+ only: ci0 (1min gain / 10min window) and ci1 (10min gain / 1hr window).
+  const denseGain10mData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultPlus || !defDenseCharts) return [];
     return _altBuildGainData(_altGain10mBucket, 0, MINUTE);
-  }, [view, dashShowCharts, dashAltPlus, altDenseCharts, _altGain10mBucket.key, _altGain10mBucket.quantum, _altGain10mBucket.step, _altGain10mBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultPlus, defDenseCharts, _altGain10mBucket.key, _altGain10mBucket.quantum, _altGain10mBucket.step, _altGain10mBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
 
-  const altGain1hLb10Data = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltPlus || !altDenseCharts) return [];
+  const denseGain1hLb10Data = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultPlus || !defDenseCharts) return [];
     return _altBuildGainData(_altGain1hBucket, 1, MINUTE);
-  }, [view, dashShowCharts, dashAltPlus, altDenseCharts, _altGain1hBucket.key, _altGain1hBucket.quantum, _altGain1hBucket.step, _altGain1hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultPlus, defDenseCharts, _altGain1hBucket.key, _altGain1hBucket.quantum, _altGain1hBucket.step, _altGain1hBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
 
-  const altGap10mData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltPlus || !altDenseCharts) return [];
+  const denseGap10mData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultPlus || !defDenseCharts) return [];
     return _altBuildGapData(_altGap10mBucket, MINUTE);
-  }, [view, dashShowCharts, dashAltPlus, altDenseCharts, _altGap10mBucket.key, _altGap10mBucket.quantum, _altGap10mBucket.step, _altGap10mBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultPlus, defDenseCharts, _altGap10mBucket.key, _altGap10mBucket.quantum, _altGap10mBucket.step, _altGap10mBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
 
-  // Per-second (ci7): 1s gain + 1min gap over the last minute, for Alt and Alt+.
-  const altGain1sData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltLayout || !altDenseCharts || !dashPerSecond) return [];
+  // Per-second (ci7): 1s gain + 1min gap over the last minute, for Default and Default+.
+  const denseGain1sData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultLayout || !defDenseCharts || !dashPerSecond) return [];
     return _altBuildGainData(_altPerSecBucket, 7, MINUTE);
-  }, [view, dashShowCharts, dashAltLayout, altDenseCharts, dashPerSecond, _altPerSecBucket.key, _altPerSecBucket.quantum, _altPerSecBucket.step, _altPerSecBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultLayout, defDenseCharts, dashPerSecond, _altPerSecBucket.key, _altPerSecBucket.quantum, _altPerSecBucket.step, _altPerSecBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, effectiveFilterAudits, realDataReady, exChartsOn]);
 
-  const altGap1mData = useMemo(() => {
-    if (view !== "dashboard" || !dashShowCharts || !dashAltLayout || !altDenseCharts || !dashPerSecond) return [];
+  const denseGap1mData = useMemo(() => {
+    if (view !== "dashboard" || !dashShowCharts || !dashDefaultLayout || !defDenseCharts || !dashPerSecond) return [];
     return _altBuildGapData(_altPerSecBucket, MINUTE);
-  }, [view, dashShowCharts, dashAltLayout, altDenseCharts, dashPerSecond, _altPerSecBucket.key, _altPerSecBucket.quantum, _altPerSecBucket.step, _altPerSecBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
+  }, [view, dashShowCharts, dashDefaultLayout, defDenseCharts, dashPerSecond, _altPerSecBucket.key, _altPerSecBucket.quantum, _altPerSecBucket.step, _altPerSecBucket.periodSec, useNoise, rtPeriodSec, speedMode, interpAt, realDataReady, exChartsOn]);
 
-  const altGainData = useMemo(() => {
+  const denseGainData = useMemo(() => {
     const data = [[], [], [], [], [], [], [], [], []];
-    data[0] = altGain10mData;
-    data[1] = altGain1hLb10Data;
-    data[2] = altGain24hData;
-    data[4] = altGainDashData;
-    data[6] = altGain1hData;
-    data[7] = altGain1sData;
+    data[0] = denseGain10mData;
+    data[1] = denseGain1hLb10Data;
+    data[2] = denseGain24hData;
+    data[4] = denseGainDashData;
+    data[6] = denseGain1hData;
+    data[7] = denseGain1sData;
     return data;
-  }, [altGain1hData, altGain24hData, altGainDashData, altGain10mData, altGain1hLb10Data, altGain1sData]);
+  }, [denseGain1hData, denseGain24hData, denseGainDashData, denseGain10mData, denseGain1hLb10Data, denseGain1sData]);
 
-  const altGapData = useMemo(() => {
+  const denseGapData = useMemo(() => {
     const data = [[], [], [], [], [], [], [], []];
-    data[0] = altGap10mData;
-    data[1] = altGap1hData;   // ci1 window = 1hr
-    data[2] = altGap24hData;
-    data[6] = altGap1hData;
-    data[7] = altGap1mData;
+    data[0] = denseGap10mData;
+    data[1] = denseGap1hData;   // ci1 window = 1hr
+    data[2] = denseGap24hData;
+    data[6] = denseGap1hData;
+    data[7] = denseGap1mData;
     return data;
-  }, [altGap1hData, altGap24hData, altGap10mData, altGap1mData]);
+  }, [denseGap1hData, denseGap24hData, denseGap10mData, denseGap1mData]);
 
   // Real Data mode dashboard gain charts: adaptive bucket-based builders (same
   // mechanism as Alt Scenario), reading from the binary via _altPdpTsAt.
   // The bucket system stabilises tEnd at a quantized past timestamp so the
   // x-domain window slides smoothly without rebuilding data every frame.
-  const rdDashGainData = useMemo(() => {
-    if (view !== 'dashboard' || !dashShowCharts) return [[], [], [], [], [], [], [], [], [], [], []];
-    return [
-      _altBuildGainData(_altGain10mBucket, 0, MINUTE),
-      _altBuildGainData(_altGain1hBucket, 1, MINUTE),
-      _altBuildGainData(_altGain24hBucket, 2, 5 * MINUTE),
-      _altBuildGainData(_altGain12hBucket, 3, 15 * MINUTE),
-      _altBuildGainData(_altGainDashBucket, 4, 15 * MINUTE),
-      _altBuildGainData(_altGain48hBucket, 5, 30 * MINUTE),
-      _altBuildGainData(_altGain1hBucket, 6, MINUTE),
-      dashPerSecond ? _altBuildGainData(_altPerSecBucket, 7, MINUTE) : [],
-      _altBuildGainData(_altGain1hBucket, 8, MINUTE),  // index 8: 5min gain (same 1hr span as ci=1)
-      dashPerSecond ? _altBuildGainData(_altPerSecBucket, 9, MINUTE) : [],   // index 9: 5s gain / 1min
-      dashPerSecond ? _altBuildGainData(_altPerSecBucket, 10, MINUTE) : [],  // index 10: 10s gain / 1min
-    ];
-  }, [view, dashShowCharts, dashPerSecond,
-    _altGain10mBucket.key, _altGain1hBucket.key, _altGain24hBucket.key,
-    _altGain12hBucket.key, _altGainDashBucket.key, _altGain48hBucket.key, _altPerSecBucket.key,
-    _altGain10mBucket.quantum, _altGain1hBucket.quantum, _altGain24hBucket.quantum,
-    _altGain12hBucket.quantum, _altGainDashBucket.quantum, _altGain48hBucket.quantum, _altPerSecBucket.quantum,
-    _altGain10mBucket.step, _altGain1hBucket.step, _altGain24hBucket.step,
-    _altGain12hBucket.step, _altGainDashBucket.step, _altGain48hBucket.step, _altPerSecBucket.step,
-    effectiveFilterAudits, realDataReady, exChartsOn]);
+  // One memo per series, each keyed on its own bucket only: the per-second bucket moves every
+  // sim-second and would otherwise rebuild the 12h/24h/48h series along with it.
+  const _rdGainOn = view === 'dashboard' && dashShowCharts;
+  const _useRdGain = (bucket, ci, on = true) => useMemo(
+    () => (_rdGainOn && on) ? _altBuildGainData(bucket, ci) : [],
+    [_rdGainOn, on, bucket.key, bucket.quantum, bucket.step, effectiveFilterAudits, realDataReady, exChartsOn]);
+  const _rdGain0  = _useRdGain(_altGain10mBucket, 0);
+  const _rdGain1  = _useRdGain(_altGain1hBucket, 1);
+  const _rdGain2  = _useRdGain(_altGain24hBucket, 2);
+  const _rdGain3  = _useRdGain(_altGain12hBucket, 3);
+  const _rdGain4  = _useRdGain(_altGainDashBucket, 4);
+  const _rdGain5  = _useRdGain(_altGain48hBucket, 5);
+  const _rdGain6  = _useRdGain(_altGain1hBucket, 6);
+  const _rdGain7  = _useRdGain(_altPerSecBucket, 7, dashPerSecond);
+  const _rdGain8  = _useRdGain(_altGain1hBucket, 8);                   // index 8: 5min gain (same 1hr span as ci=1)
+  const _rdGain9  = _useRdGain(_altPerSecBucket, 9, dashPerSecond);    // index 9: 5s gain / 1min
+  const _rdGain10 = _useRdGain(_altPerSecBucket, 10, dashPerSecond);   // index 10: 10s gain / 1min
+  const rdDashGainData = useMemo(
+    () => [_rdGain0, _rdGain1, _rdGain2, _rdGain3, _rdGain4, _rdGain5, _rdGain6, _rdGain7, _rdGain8, _rdGain9, _rdGain10],
+    [_rdGain0, _rdGain1, _rdGain2, _rdGain3, _rdGain4, _rdGain5, _rdGain6, _rdGain7, _rdGain8, _rdGain9, _rdGain10]);
 
   const rdDashTotalData = useMemo(() => {
     if (view !== 'dashboard' || !dashShowCharts) return [];
@@ -8345,20 +8262,20 @@ export default function SocialBladeLive() {
       <React.Fragment>
         {ci === 1 && has5mData && (
           <React.Fragment>
-            <button onClick={() => setDashGain5min(false)} style={miniTogBtn(!dashGain5min)}>10m</button>
-            <button onClick={() => setDashGain5min(true)} style={miniTogBtn(dashGain5min)}>5m</button>
+            <DashChip on={!dashGain5min} onClick={() => setDashGain5min(false)}>10m</DashChip>
+            <DashChip on={dashGain5min} onClick={() => setDashGain5min(true)}>5m</DashChip>
           </React.Fragment>
         )}
         {lbToggle && [1, 5, 10].map(m => (
-          <button key={m} onClick={() => setLbMult(m)} style={miniTogBtn(lbMult === m)}>{m}{lbSec ? "s" : "m"}</button>
+          <DashChip key={m} on={lbMult === m} onClick={() => setLbMult(m)}>{m}{lbSec ? "s" : "m"}</DashChip>
         ))}
         {(ci === 0 || ci === 6 || ci === 7) && (
-          <button onClick={() => setDashPerSecond(v => !v)} title="1s gain over the last minute" style={miniTogBtn(dashPerSecond)}>/sec</button>
+          <DashChip on={dashPerSecond} onClick={() => setDashPerSecond(v => !v)} title="1s gain over the last minute">/sec</DashChip>
         )}
       </React.Fragment>
     );
     return (
-      <DashChartCard title={(cfg.viewPrefix || "") + ((dashGainPerMin && lbMins >= 1) ? cfg.gainLabels[effectiveCi].replace("Gain", "avg") : cfg.gainLabels[effectiveCi])} dc={eDC} controls={cardControls} onExpand={insufficient ? undefined : openGainExplorer(Math.round(lb * 3600), tMin)}>
+      <DashChartCard title={(cfg.viewPrefix || "") + ((dashGainPerMin && lbMins >= 1) ? cfg.gainLabels[effectiveCi].replace("Gain", "avg") : cfg.gainLabels[effectiveCi])} extra={cardControls} onExpand={insufficient ? undefined : openGainExplorer(Math.round(lb * 3600), tMin)}>
         {insufficient ? (
           <div style={{height:h,display:"flex",alignItems:"center",justifyContent:"center",color:eDC.DIM,fontSize:13,fontFamily:"Inter,Roboto,system-ui,sans-serif"}}>Insufficient history</div>
         ) : (
@@ -8426,7 +8343,7 @@ export default function SocialBladeLive() {
     );
   };
 
-  // LAYOUT: Raw-vs-smooth delta chart (dev mode, last slot of Normal dashboard bottom row)
+  // LAYOUT: Raw-vs-smooth delta chart (dev mode, last slot of the Alt dashboard's bottom row)
   const renderDashRawDeltaChart = () => {
     const pdpColor = '#4f8ef7', tsColor = '#f74f74';
     if (rawMode) return (
@@ -8469,8 +8386,6 @@ export default function SocialBladeLive() {
     );
   };
 
-  // Unified side-by-side dashboard layout.
-  // LAYOUT: Dashboard Normal entry point - see LAYOUTS.md
   const savePatchesToServer = (p) => {
     setPatchSaveStatus('saving');
     fetch('/api/manual-patches', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(p) })
@@ -8478,98 +8393,145 @@ export default function SocialBladeLive() {
       .catch(() => { setPatchSaveStatus('error'); setTimeout(()=>setPatchSaveStatus(null),3000); });
   };
 
-  // Time zone rows shared by the dashboard layouts: the date, then the time and zone under it.
-  const renderDashClocks = (month = "long") => tzDisplayMs && TIMEZONES.map(z => {
-            const off = z.getOffset(tzDisplayMs), label = z.label==="EST"?(off===-4?"EDT":"EST"):z.label==="GMT"?(off===1?"BST":"GMT"):z.label;
-            const d = new Date(tzDisplayMs + off*3600000);
-            const date = d.toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short",month,day:"numeric",year:"numeric"});
-            const time = [d.getUTCHours(),d.getUTCMinutes(),d.getUTCSeconds()].map(v=>String(v).padStart(2,"0")).join(":");
-            return <div key={z.label}><div>{date}</div><div><b>{time} {label}</b> <span style={{fontSize:"0.875em",fontFamily:"'Twemoji Country Flags',Arial,sans-serif"}}>{z.flag}</span></div></div>;
-          });
-  const renderSideChannel = (c, ch, leading, subsLabel, showRates) => (
-    <div className="dash3-ch" style={{"--ch":c.color}}>
-      <div className="dash3-head">
-        <img src={c.icon} alt={c.name}/>
-        <div className="dash2-name">{c.name}<span style={{visibility:leading?"visible":"hidden"}}>👑</span></div>
-        <div className="dash3-spark"><DashSpark key={realDataReady} ch={ch} curTime={curTime} smooth={rdLerp} stripAudits={effectiveFilterAudits} color={c.color} height={"calc(54 * var(--u))"}/></div>
+  // Clock time of a timestamp in the display zone, hh:mm:ss.
+  const _dashClock = (ms) => { const d = new Date(ms + _getDisplayOffset(ms) * 3600000); return [d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()].map(v => String(v).padStart(2, "0")).join(":"); };
+  const _dashRate = (v) => v == null ? "--" : isRTMode ? <CasinoCounter value={v} signed duration={dur} seekToken={seekToken}/> : <CasinoStatic value={v} signed/>;
+  // The channel's latest audit in the last 24h (getRdLastAudit), its start time under it; "--" if none.
+  const dashAuditValue = (a) => a == null ? <span style={{color:eDC.DIM}}>--</span>
+    : <span className="dash-audit" style={{color:a.mag>=0?"#4ade80":"#f87171"}}><CasinoStatic value={Math.round(a.mag)} signed/><small>({_dashClock(a.ms)})</small></span>;
+
+  // LAYOUT: Dashboard channel cards (Default / Alt) - see LAYOUTS.md
+  // The channel's 60-minute sparkline sits under its name.
+  const dashChanHead = (chan, leading, extra = null) => (
+    <div className="dash-chan-head">
+      <img src={chan.icon} alt=""/>
+      <div className="dash-chan-id">
+        <div className="dash-chan-title">
+          <span className="dash-chan-name" style={{color:chan.color}}>{chan.name}</span>
+          <span className="dash-chan-crown" role="img" aria-label="Ahead" style={{visibility:leading?"visible":"hidden"}}>👑</span>
+        </div>
+        <div className="dash-chan-spark"><DashSpark key={realDataReady} ch={chan.ch} curTime={curTime} smooth={rdLerp} stripAudits={effectiveFilterAudits} color={chan.color} height="var(--spark-h)"/></div>
       </div>
-      <div className="dash3-count"><div className="sub-count">{dashRenderCounter(c.display)}</div><div>{subsLabel}</div></div>
-      {showRates && <div className="dash3-rates">
-        {[0,1,2].map(i => <div key={i}><span>{c.rateLabels[i]}</span><b>{c.rates[i]==null?"\u2014":isRTMode?<CasinoCounter value={c.rates[i]} signed duration={dur} seekToken={seekToken}/>:<CasinoStatic value={c.rates[i]} signed/>}</b></div>)}
-        {/* The channel's latest audit in the last 24h, with its start time */}
-        <div><span>Audit{c.lastAudit && " (" + (() => { const t = new Date(c.lastAudit.ms + _getDisplayOffset(c.lastAudit.ms) * 3600000); return [t.getUTCHours(), t.getUTCMinutes(), t.getUTCSeconds()].map(v => String(v).padStart(2, "0")).join(":"); })() + ")"}</span>
-          <b style={{color:c.lastAudit==null?eDC.DIM:c.lastAudit.mag>=0?"#4caf50":"#f44336"}}>{c.lastAudit==null?"--":<CasinoStatic value={Math.round(c.lastAudit.mag)} signed/>}</b></div>
+      {extra}
+    </div>
+  );
+  const dashAltChannel = (chan, leading, subsLabel, showRates) => (
+    <div className="dash-chan" style={{"--chan":chan.color}}>
+      {dashChanHead(chan, leading)}
+      <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
+      <div className="dash-chan-subs">{subsLabel}</div>
+      {showRates && <div className="dash-rates">
+        {[0,1,2].map(i=><DashRateDisplay key={i} label={chan.rateLabels[i]} value={chan.rates[i]} color={chan.color} rt={isRTMode} duration={dur} seekToken={seekToken}/>)}
+        <div className="dash-rate dash-rate-audit"><div>Audit</div><div>{dashAuditValue(chan.lastAudit)}</div></div>
       </div>}
     </div>
   );
-
-  const renderNormalDashboard = ({
-    barH, chanA, chanB, gap, leadingIsA,
-    diffLabel, aheadLabel, aheadName, leadDuration,
-    subsLabel, showRates,
-    chartCfg, pairedLabels, legendItems,
-    milestoneEl, timezonesEl,
-  }) => (
-    <div className="dash3" style={{background:eDC.BG,color:eDC.TEXT,fontFamily:dashFont,width:"100%",height:`calc(100vh - ${barH}px)`,display:"flex",flexDirection:"row",overflow:"hidden"}}>
-      {/* LEFT PANEL: PDP | difference | TS | milestones | time zones */}
-      <div className="dash3-side">
-        {renderSideChannel(chanA, "pdp", leadingIsA, subsLabel, showRates)}
-        <div className="dash3-gap">
-          <div><div className="l">{diffLabel}</div><div className="g" style={{color:gap!=null?(leadingIsA?"rgba(160,200,255,1)":"rgba(255,160,160,1)"):eDC.DIM}}>{dashRenderSubGap(gap)}</div></div>
-          <div><div className="l">{aheadLabel}</div><div className="n" style={{color:leadingIsA?chanA.color:chanB.color}}>{aheadName}</div><div className="t">{leadDuration}</div></div>
-        </div>
-        {renderSideChannel(chanB, "ts", !leadingIsA, subsLabel, showRates)}
-        <div className="dash3-mile">{milestoneEl}</div>
-        <div className="dash3-foot">
-          <div className="dash2-tz">{renderDashClocks()}</div>
-          {exPanelOn && renderExcessReadout(true)}
-        </div>
-      </div>
-      {/* RIGHT PANEL */}
-      <div style={{flex:1,minWidth:0,display:"flex",flexDirection:"column",padding:"6px 16px 4px 8px",gap:4,overflow:"hidden"}}>
-        {(() => {
-          // Per-second mode (only where the index-7 data exists, i.e. the PDP/TS
-          // dashboard): row 0 gain becomes 1s/1min, row 1 gap becomes a 1min gap.
-          const psOn = dashPerSecond && chartCfg.gainData[7] != null;
-          const rows = [
-            { gainCi: psOn ? 7 : 0, gapCi: 0, gapLabel: pairedLabels[0] },
-            { gainCi: 1,            gapCi: 1,            gapLabel: pairedLabels[1] },
-            { gainCi: 2,            gapCi: 2,            gapLabel: pairedLabels[2] },
-          ];
-          return rows.map((r, ri) => (
-            <div key={ri} style={{flex:1,minHeight:0,height:0,display:"grid",gridTemplateColumns:"1fr 1fr",gap:6}}>
-              {renderDashGainChart(r.gainCi,"100%",chartCfg)}
-              {renderDashGapChart(r.gapCi,r.gapLabel,"100%",chartCfg)}
-            </div>
-          ));
-        })()}
-        <div style={{flex:1,minHeight:0,height:0,display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:6}}>
-          {[3,4].map(ci=><React.Fragment key={ci}>{renderDashGainChart(ci,"100%",chartCfg)}</React.Fragment>)}
-          {dashRawDelta ? renderDashRawDeltaChart() : renderDashGainChart(5,"100%",chartCfg)}
-        </div>
-        {renderDashTotalCharts(chartCfg,"100%",{flex:1,minHeight:0,height:0,display:"grid",gridTemplateColumns:"1fr 1fr",gap:6})}
-        <div style={{padding:"4px 0",display:"flex",justifyContent:"center",gap:24,fontSize:11,flexShrink:0,borderTop:"1px solid "+eDC.BORDER,color:eDC.DIM}}>
-          {legendItems.map(l=>(
-            <span key={l.label}><span style={{display:"inline-block",width:12,height:3,background:l.color,borderRadius:2,marginRight:6,verticalAlign:"middle"}}/>{l.label}</span>
-          ))}
-        </div>
-      </div>
+  const dashDefaultChannel = (chan, leading, subsLabel, showRates) => (
+    <div className="dash-chan dash-def-chan" style={{"--chan":chan.color}}>
+      {dashChanHead(chan, leading, showRates && <div className="dash-def-rates">
+        {[0,1,2].map(i=>(
+          <React.Fragment key={i}>
+            <span>{chan.rateLabels[i]}</span>
+            <span style={{color:chan.rates[i]!=null?(chan.rates[i]>=0?"#4ade80":"#f87171"):eDC.DIM}}>{_dashRate(chan.rates[i])}</span>
+          </React.Fragment>
+        ))}
+        <div className="dash-def-audit"><span>Audit:</span> {dashAuditValue(chan.lastAudit)}</div>
+      </div>)}
+      <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
+      <div className="dash-chan-subs">{subsLabel}</div>
     </div>
   );
+  const dashGapColor = (gap, leadingIsA) => gap != null ? (leadingIsA ? "rgba(160,200,255,1)" : "rgba(255,160,160,1)") : eDC.DIM;
 
+  // Total time T-Series has been ahead, for the Default ahead panel and the Alt foot.
+  const tsAheadSecs = (() => {
+    const s = Math.floor(tsTotalSecsAhead), d = Math.floor(s/86400), h = Math.floor((s%86400)/3600), m = Math.floor((s%3600)/60), sec = s%60;
+    return d>0?`${d}d ${h}h ${m}m ${sec}s`:h>0?`${h}h ${m}m ${sec}s`:`${m}m ${sec}s`;
+  })();
+
+  // Side-by-side dashboard layout (menu: Alt).
   // LAYOUT: Dashboard Alt entry point - see LAYOUTS.md
   const renderAltDashboard = ({
     barH, chanA, chanB, gap, leadingIsA,
     diffLabel, aheadLabel, aheadName, leadDuration,
     subsLabel, showRates,
-    chartCfg, pairedLabels, legendItems,
+    chartCfg, pairedLabels,
+    milestoneEl, timezonesEl,
+  }) => (
+    <div className="ui dash dash-layout-alt" style={{height:`calc(100vh - ${barH}px)`}}>
+      {/* LEFT PANEL */}
+      <div className="dash-left">
+        <div className="dash-left-fit">
+          {dashAltChannel(chanA, leadingIsA, subsLabel, showRates)}
+          {/* Gap block */}
+          <div className="dash-gap">
+            <div>
+              <div className="dash-gap-label">{diffLabel}</div>
+              <div className="dash-gap-value" style={{color:dashGapColor(gap, leadingIsA)}}>{dashRenderSubGap(gap)}</div>
+            </div>
+            <div className="dash-gap-lead">
+              <div className="l">{aheadLabel}</div>
+              <div className="n" style={{color:leadingIsA?chanA.color:chanB.color}}>{aheadName}</div>
+              <div className="l">{leadDuration}</div>
+            </div>
+          </div>
+          {dashAltChannel(chanB, !leadingIsA, subsLabel, showRates)}
+          {milestoneEl}
+          <div className="dash-foot">
+            {timezonesEl}
+            {/* Takeovers at the top right, the excess readout (when on) at the bottom right. */}
+            <div className="dash-foot-side">
+              <div className="dash-takeovers">
+                <div className="l">Number of Takeovers</div>
+                <div><b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b> <span className="l">({tsTakeoverCount})</span></div>
+                <div className="l">Total Time T-Series Ahead</div>
+                <b style={{color:eDC.TS}}>{tsAheadSecs}</b>
+              </div>
+              {exPanelOn && renderExcessReadout()}
+            </div>
+          </div>
+        </div>
+      </div>
+      {/* RIGHT PANEL */}
+      <div className="dash-right">
+        {(() => {
+          // Per-second mode (only where the index-7 data exists, i.e. the PDP/TS
+          // dashboard): row 0 gain becomes 1s/1min.
+          const psOn = dashPerSecond && chartCfg.gainData[7] != null;
+          const rows = [
+            { gainCi: psOn ? 7 : 0, gapCi: 0, gapLabel: pairedLabels[0] },
+            { gainCi: 1,            gapCi: 1, gapLabel: pairedLabels[1] },
+            { gainCi: 2,            gapCi: 2, gapLabel: pairedLabels[2] },
+          ];
+          return rows.map((r, ri) => (
+            <div key={ri} className="dash-row">
+              {renderDashGainChart(r.gainCi,"100%",chartCfg)}
+              {renderDashGapChart(r.gapCi,r.gapLabel,"100%",chartCfg)}
+            </div>
+          ));
+        })()}
+        <div className="dash-row" style={{"--cols":3}}>
+          {[3,4].map(ci=><React.Fragment key={ci}>{renderDashGainChart(ci,"100%",chartCfg)}</React.Fragment>)}
+          {dashRawDelta ? renderDashRawDeltaChart() : renderDashGainChart(5,"100%",chartCfg)}
+        </div>
+        {renderDashTotalCharts(chartCfg,"100%")}
+      </div>
+    </div>
+  );
+
+  // LAYOUT: Dashboard Default / Default+ entry point - see LAYOUTS.md
+  const renderDefaultDashboard = ({
+    barH, chanA, chanB, gap, leadingIsA,
+    diffLabel, aheadLabel, aheadName, leadDuration,
+    subsLabel, showRates,
+    chartCfg, pairedLabels,
     milestoneEl, timezonesEl,
   }) => {
-    const useDense = chartCfg.altData && altDenseCharts;
-    const altChartCfg = useDense ? {
+    const useDense = chartCfg.denseData && defDenseCharts;
+    const defChartCfg = useDense ? {
       ...chartCfg,
-      gainData: chartCfg.altData.gainData,
-      totalData: chartCfg.altData.totalData,
+      gainData: chartCfg.denseData.gainData,
+      totalData: chartCfg.denseData.totalData,
       skGain: "xgalt",
       skDGain: "dgalt",
       skTot: "xtotalt",
@@ -8577,106 +8539,96 @@ export default function SocialBladeLive() {
       skXGapTot: "xgaptotalt",
       skDGapTot: "dgaptotalt",
     } : chartCfg;
-    const altGapChartCfg = useDense ? {
-      ...altChartCfg,
-      gainData: chartCfg.altData.gapData,
+    const defGapChartCfg = useDense ? {
+      ...defChartCfg,
+      gainData: chartCfg.denseData.gapData,
       skGap: "xgapalt",
       skDGap: "dgapalt",
     } : chartCfg;
-    // Per-second mode swaps the finest gain+gap pair (ci0 in Alt+, ci6 in Alt) for
+    // Per-second mode swaps the finest gain+gap pair (ci0 in Default+, ci6 in Default) for
     // the 1s-gain / 1min-gap pair (ci7), where that data exists.
-    const psAlt = dashPerSecond && altChartCfg.gainData[7] != null && altGapChartCfg.gainData[7] != null;
-    const n = dashAltPlus ? 5 : 4; // chart columns
+    const psDef = dashPerSecond && defChartCfg.gainData[7] != null && defGapChartCfg.gainData[7] != null;
     return (
-    <div className={(dashAltPlus ? "dash2 dash2-n5" : "dash2") + (Math.max(chanA.display ?? 0, chanB.display ?? 0) >= 1e8 ? " dash-9" : "")} style={{height:`calc(100vh - ${barH}px)`,fontFamily:dashFont}}>
-    <div className="dash2-in" style={{"--n":n}}>
-      {/* Row 1: PDP | TS | time zones */}
-      <div className="dash2-row dash2-top">
-        {[[chanA,"pdp",leadingIsA],[chanB,"ts",!leadingIsA]].map(([c,ch,leading]) => (
-          <div key={ch} className="dash2-card dash2-ch" style={{"--ch":c.color}}>
-            <div className="dash2-head">
-              <img src={c.icon} alt={c.name}/>
-              <div>
-                <div className="dash2-name">{c.name}<span style={{visibility:leading?"visible":"hidden"}}>👑</span></div>
-                <div className="dash2-spark"><DashSpark key={realDataReady} ch={ch} curTime={curTime} smooth={rdLerp} stripAudits={effectiveFilterAudits} color={c.color} height={"calc(38 * var(--u))"}/></div>
+    <div className="ui dash dash-layout-default" style={{height:`calc(100vh - ${barH}px)`}}>
+
+      {/* Rows 1+2 - sized from the screen (ui.css, --u) */}
+      <div className="dash-def-top">
+        <div className="dash-def-fit">
+          {/* Row 1: PDP | TS | Timezones */}
+          <div className="dash-def-channels">
+            {dashDefaultChannel(chanA, leadingIsA, subsLabel, showRates)}
+            {dashDefaultChannel(chanB, !leadingIsA, subsLabel, showRates)}
+            <div className="dash-panel dash-def-tz">
+              {timezonesEl}
+              <div className="dash-def-speed">
+                <div>Playback Speed</div>
+                <b>{effectiveSpeed!=null?Math.round(effectiveSpeed)+"s/s":mult.toFixed(mult<10?2:0)+"x"}</b>
               </div>
-              {showRates && <div className="dash2-rates">
-                {[0,1,2].map(i => <div key={i}><span className="dash2-dim">{c.rateLabels[i]}:</span><b style={{color:c.rates[i]!=null?(c.rates[i]>=0?"#4caf50":"#f44336"):eDC.DIM}}>{c.rates[i]==null?"--":isRTMode?<CasinoCounter value={c.rates[i]} signed duration={dur} seekToken={seekToken}/>:<CasinoStatic value={c.rates[i]} signed/>}</b></div>)}
-                {dashAuditRow(c.lastAudit)}
-              </div>}
             </div>
-            <div className="sub-count dash2-count">{dashRenderCounter(c.display)}</div>
-            <div className="dash2-subs">{subsLabel}</div>
           </div>
-        ))}
-        <div className="dash2-card dash2-tz">
-          {renderDashClocks("short")}
-          <div className="dash2-spd"><span>Playback Speed</span><b>{effectiveSpeed!=null?Math.round(effectiveSpeed)+"s/s":mult.toFixed(mult<10?2:0)+"x"}</b></div>
-        </div>
-      </div>
-      {/* Row 2: Sub Gap | Milestone | Ahead */}
-      <div className="dash2-row">
-        <div className="dash2-card dash2-gap" style={{gridColumn:"span 2"}}><span>Sub Gap</span>
-          <b style={{color:gap!=null?(leadingIsA?"rgba(160,200,255,1)":"rgba(255,160,160,1)"):eDC.DIM}}>{dashRenderSubGap(gap)}</b></div>
-        <div className="dash2-card dash2-mile" style={{gridColumn:`span ${n * 2 - 4}`}}>{milestoneEl}</div>
-        <div className="dash2-card dash2-ahead" style={{gridColumn:"span 2"}}>
-          <div><span className="l">{aheadLabel}</span><span className="n" style={{color:leadingIsA?chanA.color:chanB.color}}>{aheadName}</span><span className="t">{leadDuration}</span></div>
-          {exPanelOn ? <div>{renderExcessReadout(false)}</div> : <div>
-            <span className="l">Number of Takeovers</span>
-            <span className="v" style={{color:eDC.TS}}>{tsTakeoverCountLegit} <span className="t">({tsTakeoverCount})</span></span>
-            <span className="l">Total Time T-Series Ahead</span>
-            <span className="v" style={{color:eDC.TS}}>{(()=>{
-              const s = Math.floor(tsTotalSecsAhead), d = Math.floor(s/86400), h = Math.floor((s%86400)/3600), m = Math.floor((s%3600)/60), sec = s%60;
-              return d>0?`${d}d ${h}h ${m}m ${sec}s`:h>0?`${h}h ${m}m ${sec}s`:`${m}m ${sec}s`;
-            })()}</span>
-          </div>}
+          {/* Row 2: Sub Gap (25%) | Milestone (50%) | Ahead (25%) */}
+          <div className="dash-def-mid">
+            <div className="dash-panel dash-def-gap">
+              <div>Sub Gap</div>
+              <b style={{color:dashGapColor(gap, leadingIsA)}}>{dashRenderSubGap(gap)}</b>
+            </div>
+            <div className="dash-panel dash-def-mile">
+              {milestoneEl}
+            </div>
+            <div className="dash-panel dash-def-ahead">
+              <div>
+                <div className="l">{aheadLabel}</div>
+                <b style={{color:leadingIsA?chanA.color:chanB.color}}>{aheadName}</b>
+                <div className="l dash-lead-dur" style={{"--len": String(leadDuration).length}}>{leadDuration}</div>
+              </div>
+              <div>
+                {exPanelOn ? renderExcessReadout() : <>
+                  <div className="l">Number of Takeovers</div>
+                  <div><b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b> <span className="l">({tsTakeoverCount})</span></div>
+                  <div className="l">Total Time T-Series Ahead</div>
+                  <b style={{color:eDC.TS}}>{tsAheadSecs}</b>
+                </>}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Charts: n cols x 2 rows */}
-      {dashAltPlus ? (
-      <div className="dash2-charts">
-        <div style={{gridColumn:1,gridRow:1,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGapChart(0,"10min Gap","100%",altGapChartCfg)}</div>
-        <div style={{gridColumn:2,gridRow:1,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGapChart(1,"1hr Gap","100%",altGapChartCfg)}</div>
-        <div style={{gridColumn:3,gridRow:1,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGapChart(2,"24hr Gap","100%",altGapChartCfg)}</div>
-        <div style={{gridColumn:4,gridRow:1,minHeight:0,minWidth:0,display:"flex"}}>{renderDashTotalCharts(altChartCfg,"100%",null,'gap')}</div>
-        <div style={{gridColumn:1,gridRow:2,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGainChart(psAlt?7:0,"100%",altChartCfg)}</div>
-        <div style={{gridColumn:2,gridRow:2,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGainChart(1,"100%",altChartCfg)}</div>
-        <div style={{gridColumn:3,gridRow:2,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGainChart(2,"100%",altChartCfg)}</div>
-        <div style={{gridColumn:4,gridRow:2,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGainChart(4,"100%",altChartCfg)}</div>
-        <div style={{gridColumn:5,gridRow:"1 / 3",minHeight:0,minWidth:0,display:"flex"}}>{renderDashTotalCharts(altChartCfg,"100%",null,'subs')}</div>
+      {/* Chart grid: 4 (Default) or 5 (Default+) cols x 2 rows - 47% of the height */}
+      {dashDefaultPlus ? (
+      <div className="dash-def-grid" style={{"--cols":5}}>
+        <div style={{gridColumn:1,gridRow:1}}>{renderDashGapChart(0,"10min Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:2,gridRow:1}}>{renderDashGapChart(1,"1hr Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:3,gridRow:1}}>{renderDashGapChart(2,"24hr Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:4,gridRow:1}}>{renderDashTotalCharts(defChartCfg,"100%",null,'gap')}</div>
+        <div style={{gridColumn:1,gridRow:2}}>{renderDashGainChart(psDef?7:0,"100%",defChartCfg)}</div>
+        <div style={{gridColumn:2,gridRow:2}}>{renderDashGainChart(1,"100%",defChartCfg)}</div>
+        <div style={{gridColumn:3,gridRow:2}}>{renderDashGainChart(2,"100%",defChartCfg)}</div>
+        <div style={{gridColumn:4,gridRow:2}}>{renderDashGainChart(4,"100%",defChartCfg)}</div>
+        <div style={{gridColumn:5,gridRow:"1 / 3"}}>{renderDashTotalCharts(defChartCfg,"100%",null,'subs')}</div>
       </div>
       ) : (
-      <div className="dash2-charts">
-        <div style={{gridColumn:1,gridRow:1,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGapChart(6,"1hr Gap","100%",altGapChartCfg)}</div>
-        <div style={{gridColumn:2,gridRow:1,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGapChart(2,"24hr Gap","100%",altGapChartCfg)}</div>
-        <div style={{gridColumn:3,gridRow:1,minHeight:0,minWidth:0,display:"flex"}}>{renderDashTotalCharts(altChartCfg,"100%",null,'gap')}</div>
-        <div style={{gridColumn:1,gridRow:2,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGainChart(psAlt?7:6,"100%",altChartCfg)}</div>
-        <div style={{gridColumn:2,gridRow:2,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGainChart(2,"100%",altChartCfg)}</div>
-        <div style={{gridColumn:3,gridRow:2,minHeight:0,minWidth:0,display:"flex"}}>{renderDashGainChart(4,"100%",altChartCfg)}</div>
-        <div style={{gridColumn:4,gridRow:"1 / 3",minHeight:0,minWidth:0,display:"flex"}}>{renderDashTotalCharts(altChartCfg,"100%",null,'subs')}</div>
+      <div className="dash-def-grid" style={{"--cols":4}}>
+        <div style={{gridColumn:1,gridRow:1}}>{renderDashGapChart(6,"1hr Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:2,gridRow:1}}>{renderDashGapChart(2,"24hr Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:3,gridRow:1}}>{renderDashTotalCharts(defChartCfg,"100%",null,'gap')}</div>
+        <div style={{gridColumn:1,gridRow:2}}>{renderDashGainChart(psDef?7:6,"100%",defChartCfg)}</div>
+        <div style={{gridColumn:2,gridRow:2}}>{renderDashGainChart(2,"100%",defChartCfg)}</div>
+        <div style={{gridColumn:3,gridRow:2}}>{renderDashGainChart(4,"100%",defChartCfg)}</div>
+        <div style={{gridColumn:4,gridRow:"1 / 3"}}>{renderDashTotalCharts(defChartCfg,"100%",null,'subs')}</div>
       </div>
       )}
-
-      {/* Legend */}
-      <div style={{padding:"2px 0",display:"flex",justifyContent:"center",gap:24,fontSize:11,flexShrink:0,borderTop:"1px solid "+eDC.BORDER,color:eDC.DIM}}>
-        {legendItems.map(l=>(
-          <span key={l.label}><span style={{display:"inline-block",width:12,height:3,background:l.color,borderRadius:2,marginRight:6,verticalAlign:"middle"}}/>{l.label}</span>
-        ))}
-      </div>
-    </div>
     </div>
     );
   };
 
   // Show Excess: "Excess Subs vs OTL" readout (ported from SCENARIO). Excess = the Alt
   // Scenario count minus the OTL (real timeline) count at the same second; Diff = each
-  // channel's share of the combined excess while both are positive. big = Default layouts.
+  // channel's share of the combined excess while both are positive. Sized by its layout (ui.css).
   // Each channel's excess updates at that channel's own tick, like its counter.
-  const renderExcessReadout = (big = false) => {
+  const renderExcessReadout = () => {
     const exP = excessOn ? excessAt(pdpTime) : null, exT = excessOn ? excessAt(tsTime) : null;
     const pdpEx = exP ? exP.pdp : null, tsEx = exT ? exT.ts : null;
-    const fs1 = big ? "calc(19 * var(--u))" : "calc(var(--ex, 15.5) * var(--u))", lbl = big ? "calc(15 * var(--u))" : "calc(12 * var(--u))";
     const pct = (v) => isRTMode
       ? <><CasinoCounter value={Math.round(v / tot * 10000)} decimals={2} duration={dur} seekToken={seekToken}/>%</>
       : <><CasinoStatic value={Math.round(v / tot * 10000)} decimals={2}/>%</>;
@@ -8685,32 +8637,18 @@ export default function SocialBladeLive() {
       : "--";
     const both = pdpEx > 0 && tsEx > 0, tot = both ? pdpEx + tsEx : 0;
     return (
-      <div style={{display:"flex",flexDirection:"column",justifyContent:"center",gap:big?3:2}}>
-        <div style={{fontSize:lbl,color:eDC.DIM,fontWeight:600,marginBottom:1}}>Excess Subs vs Reality:</div>
-        <div style={{fontSize:fs1,fontVariantNumeric:"tabular-nums"}}><span style={{color:eDC.PDP}}>PewDiePie: </span><span style={{color:eDC.TEXT,fontWeight:700}}>{val(pdpEx)}</span></div>
-        <div style={{fontSize:fs1,fontVariantNumeric:"tabular-nums"}}><span style={{color:eDC.TS}}>T-Series: </span><span style={{color:eDC.TEXT,fontWeight:700}}>{val(tsEx)}</span></div>
-        <div style={{fontSize:fs1,fontVariantNumeric:"tabular-nums",color:eDC.DIM}}>Diff: {both
-          ? <><span style={{color:"rgba(160,200,255,1)",fontWeight:700}}>{pct(pdpEx)}</span> <span style={{color:"rgba(255,160,160,1)",fontWeight:700}}>{pct(tsEx)}</span></>
-          : <span style={{fontWeight:700}}>--</span>}</div>
+      <div className="dash-excess">
+        <div className="l">Excess Subs vs Reality</div>
+        <div><span style={{color:eDC.PDP}}>PewDiePie: </span><b>{val(pdpEx)}</b></div>
+        <div><span style={{color:eDC.TS}}>T-Series: </span><b>{val(tsEx)}</b></div>
+        <div><span style={{color:eDC.DIM}}>Diff: </span>{both
+          ? <><b style={{color:"rgba(160,200,255,1)"}}>{pct(pdpEx)}</b> <b style={{color:"rgba(255,160,160,1)"}}>{pct(tsEx)}</b></>
+          : <b style={{color:eDC.DIM}}>--</b>}</div>
       </div>
     );
   };
-
-  // LAYOUT: Dashboard Alt-layout rate list - "Audit:" line set a little below 1 Min / 1 Hour /
-  // 1 Day (own flow, not their columns, slightly smaller): the channel's latest audit in the
-  // last 24h (getRdLastAudit) with its start time, "--" if none.
-  const dashAuditRow = (a) => (
-    <div className="dash2-aud">
-      <span style={{color:eDC.DIM}}>Audit: </span>
-      {a == null ? <span style={{color:eDC.DIM,fontWeight:700}}>--</span> : <>
-        <span style={{color:a.mag>=0?"#4caf50":"#f44336",fontWeight:700}}><CasinoStatic value={Math.round(a.mag)} signed/></span>
-        <small className="dash2-dim"> ({(() => { const d = new Date(a.ms + _getDisplayOffset(a.ms) * 3600000); return [d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()].map(n => String(n).padStart(2, "0")).join(":"); })()})</small>
-      </>}
-    </div>
-  );
-
-  // LAYOUT: Dashboard Normal/Alt dispatcher - see LAYOUTS.md
-  const renderDualDashboard = (props) => props.altLayout ? renderAltDashboard(props) : renderNormalDashboard(props);
+  // LAYOUT: Dashboard Default/Alt dispatcher - see LAYOUTS.md
+  const renderDualDashboard = (props) => props.defaultLayout ? renderDefaultDashboard(props) : renderAltDashboard(props);
 
 
   // LAYOUT: Dashboard chart card renderer - see LAYOUTS.md
@@ -8763,7 +8701,7 @@ export default function SocialBladeLive() {
     if (which === 'subs') return subsCard;
     if (which === 'gap')  return gapCard;
     return (
-      <div style={wrapStyle || {display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,paddingBottom:8}}>
+      <div className="dash-row" style={wrapStyle || undefined}>
         {subsCard}{gapCard}
       </div>
     );
@@ -9656,7 +9594,7 @@ export default function SocialBladeLive() {
       {/* LAYOUT: Dashboard entry point - see LAYOUTS.md */}
       {view === "dashboard" && (() => {
         const barH = barHidden ? 0 : ctrlBarH;
-        const normalMilestoneEl = <DashMilestone pdpSubs={mileDisplayPt} tsSubs={mileDisplayTt} pdpDaily={predRatePdp} tsDaily={predRateTs} curTime={curTime} dc={eDC} duration={isRTMode?dur:0} seekToken={seekToken} altLayout={false}/>;
+        const normalMilestoneEl = <DashMilestone pdpSubs={mileDisplayPt} tsSubs={mileDisplayTt} pdpDaily={predRatePdp} tsDaily={predRateTs} curTime={curTime} dc={eDC} duration={isRTMode?dur:0} seekToken={seekToken} defaultLayout={false}/>;
         const dashMilestoneEl = normalMilestoneEl;
         if (dashShowCharts) {
           // Charts Show Excess: live end-dot values from the excess series at curTime.
@@ -9664,11 +9602,11 @@ export default function SocialBladeLive() {
           const _xp = exChartsOn ? "Excess " : "";
           const dashEl = renderDualDashboard({
             barH,
-            chanA:{ icon:pdpIcon, name:"PewDiePie", color:eDC.PDP, display:displayPt,
+            chanA:{ ch:"pdp", icon:pdpIcon, name:"PewDiePie", color:eDC.PDP, display:displayPt,
               rateLabels:["1 Min","1 Hour","1 Day"],
               rates:[subsPerMinTable.pdp[0]!=null?Math.round(subsPerMinTable.pdp[0]):null, subsPerMinTable.pdp[2]!=null?Math.round(subsPerMinTable.pdp[2]*60):null, subsPerMinTable.pdp[4]!=null?Math.round(subsPerMinTable.pdp[4]*1440):null],
               lastAudit:getRdLastAudit(tableTime, 'pdp', DAY_MS) },
-            chanB:{ icon:tsIcon, name:"T-Series", color:eDC.TS, display:displayTt,
+            chanB:{ ch:"ts", icon:tsIcon, name:"T-Series", color:eDC.TS, display:displayTt,
               rateLabels:["1 Min","1 Hour","1 Day"],
               rates:[subsPerMinTable.ts[0]!=null?Math.round(subsPerMinTable.ts[0]):null, subsPerMinTable.ts[2]!=null?Math.round(subsPerMinTable.ts[2]*60):null, subsPerMinTable.ts[4]!=null?Math.round(subsPerMinTable.ts[4]*1440):null],
               lastAudit:getRdLastAudit(tableTime, 'ts', DAY_MS) },
@@ -9689,15 +9627,12 @@ export default function SocialBladeLive() {
               skTot:'xtot',skDTot:'dtot',skXGapTot:'xgaptot',skDGapTot:'dgaptot',
               exactA:_exNow?_exNow.pdp:displayPt, exactB:_exNow?_exNow.ts:displayTt, exactGap:_exNow?_exNow.pdp-_exNow.ts:currentGap,
               valAt:(t)=>{ const v=_altPdpTsAt(t, rtPeriodSec, useNoise); return v ? {a:v.pt, b:v.tt} : null; },
-              altData:{ gainData:altGainData, gapData:altGapData, totalData:altTotalData } },
-            pairedLabels:dashAltLayout?["1hr Gap","24hr Gap"]:["10min Gap","1hr Gap","24hr Gap"],
-            legendItems:exChartsOn
-              ? [{color:eDC.PDP,label:"PewDiePie excess"},{color:eDC.TS,label:"T-Series excess"},{color:"#e2e5eb",label:"Excess gap (PDP - TS)"}]
-              : [{color:eDC.PDP,label:"PewDiePie"},{color:eDC.TS,label:"T-Series"},{color:"#e2e5eb",label:"Gap (PDP - TS)"}],
-            altLayout:dashAltLayout,
+              denseData:{ gainData:denseGainData, gapData:denseGapData, totalData:denseTotalData } },
+            pairedLabels:dashDefaultLayout?["1hr Gap","24hr Gap"]:["10min Gap","1hr Gap","24hr Gap"],
+            defaultLayout:dashDefaultLayout,
             milestoneEl:dashMilestoneEl,
-            timezonesEl:!flareHides("timezones")&&(curPoint?.t||tzDisplayMs)?(<div style={{textAlign:"left",whiteSpace:"nowrap",fontSize:16,color:eDC.TEXT,fontVariantNumeric:"tabular-nums"}}>
-              {TIMEZONES.map(z=>{const off=z.getOffset(tzDisplayMs);const label=z.label==="EST"?(off===-4?"EDT":"EST"):z.label==="GMT"?(off===1?"BST":"GMT"):z.label;const d=new Date(tzDisplayMs+off*3600000);const dateStr=d.toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short",month:"long",day:"numeric",year:"numeric"});const timeStr=String(d.getUTCHours()).padStart(2,"0")+":"+String(d.getUTCMinutes()).padStart(2,"0")+":"+String(d.getUTCSeconds()).padStart(2,"0");return(<div key={z.label} style={{marginBottom:3}}><div>{dateStr}</div><div><span style={{color:eDC.TEXT,fontWeight:600}}>{timeStr}{" "}{label}</span>{" "}<span style={{fontSize:14,fontFamily:"'Twemoji Country Flags',Arial,sans-serif"}}>{z.flag}</span></div></div>);})}
+            timezonesEl:!flareHides("timezones")&&(curPoint?.t||tzDisplayMs)?(<div className="dash-clocks">
+              {TIMEZONES.map(z=>{const off=z.getOffset(tzDisplayMs);const label=z.label==="EST"?(off===-4?"EDT":"EST"):z.label==="GMT"?(off===1?"BST":"GMT"):z.label;const d=new Date(tzDisplayMs+off*3600000);const dateStr=d.toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short",month:"long",day:"numeric",year:"numeric"});const timeStr=String(d.getUTCHours()).padStart(2,"0")+":"+String(d.getUTCMinutes()).padStart(2,"0")+":"+String(d.getUTCSeconds()).padStart(2,"0");return(<div key={z.label}><div>{dateStr}</div><div><b>{timeStr}{" "}{label}</b>{" "}<span className="dash-flag">{z.flag}</span></div></div>);})}
             </div>):null,
           });
           return <>{dashEl}{renderExplorerOverlay(barH)}</>;
@@ -9729,7 +9664,7 @@ export default function SocialBladeLive() {
             <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"center", padding:"10px 8px 8px", gap:0, flexShrink:0, maxWidth:1100, margin:"0 auto", width:"100%" }}>
               {/* PDP */}
               <div style={{ flex:1, display:"flex", flexDirection:"column", alignItems:"center" }}>
-                <img src={pdpIcon} alt="PDP" style={{ width:100, height:100, borderRadius:"50%", border:"4px solid "+eDC.PDP, objectFit:"cover" }}/>
+                <img src={pdpIcon} alt="PDP" style={{ width:100, height:100, borderRadius:"50%", border:"4px solid "+eDC.PDP, objectFit:"cover", boxShadow:"0 2px 8px rgba(0,0,0,0.7)" }}/>
                 <div style={{ position:"relative", marginTop:2 }}>
                   {pdpLeading && <span style={{ position:"absolute", left:"100%", top:"50%", transform:"translateY(-50%)", marginLeft:6, fontSize:28 }}>👑</span>}
                   <div style={{ fontSize:34, fontWeight:700, color:eDC.PDP, lineHeight:1.1 }}>PewDiePie</div>
@@ -9753,7 +9688,7 @@ export default function SocialBladeLive() {
               </div>
               {/* TS */}
               <div style={{ flex:1, display:"flex", flexDirection:"column", alignItems:"center" }}>
-                <img src={tsIcon} alt="TS" style={{ width:100, height:100, borderRadius:"50%", border:"4px solid "+eDC.TS, objectFit:"cover" }}/>
+                <img src={tsIcon} alt="TS" style={{ width:100, height:100, borderRadius:"50%", border:"4px solid "+eDC.TS, objectFit:"cover", boxShadow:"0 2px 8px rgba(0,0,0,0.7)" }}/>
                 <div style={{ position:"relative", marginTop:2 }}>
                   <div style={{ fontSize:34, fontWeight:700, color:eDC.TS, lineHeight:1.1 }}>T-Series</div>
                   {!pdpLeading && <span style={{ position:"absolute", right:"100%", top:"50%", transform:"translateY(-50%)", marginRight:6, fontSize:28 }}>👑</span>}

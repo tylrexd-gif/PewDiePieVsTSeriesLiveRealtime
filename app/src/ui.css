@@ -1,0 +1,473 @@
+/* Dashboard and its controls. The SocialBlade and Flare views are fixed broadcast replicas and use none of
+   this. Colors used inside SVG / canvas charts come from DC (App.jsx); keep the two in step. */
+@layer tokens, controls, views;
+
+@layer tokens {
+  :root {
+    --ui-bg: #0b0d12;
+    --ui-surface: #12151c;
+    --ui-raised: #1a1f29;
+    --ui-hover: #242b38;
+    --ui-border: #262c38;
+    --ui-border-strong: #3a4354;
+    --ui-text: #e6e9ef;
+    --ui-dim: #98a1b2;
+    --ui-accent: #6aa9ff;
+    --ui-track: #5f697c;
+    --ui-green: #5fd3a5;
+    --ui-amber: #f0c674;
+    --ui-purple: #c9a0f0;
+    --ui-red: #f58a96;
+    --ui-sky: #8fd3ff;
+    --ui-font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --ui-radius: 0;
+    --ui-radius-lg: 0;
+  }
+}
+
+@layer controls {
+  .ui {
+    color-scheme: dark;
+    color: var(--ui-text);
+    font: 12px/1.35 var(--ui-font);
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-label { color: var(--ui-dim); white-space: nowrap; }
+  .ui-hint { color: var(--ui-dim); font-size: 11px; }
+  .ui-spacer { flex: 1; }
+  .ui-icon { inline-size: 14px; block-size: 14px; fill: currentColor; flex: none; }
+  .ui-ellipsis { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  :where(.ui-btn, .ui-seg-btn, .ui-switch, .ui-input, .ui-select, .ui-range, .ui-plain):focus-visible {
+    outline: 2px solid var(--ui-accent);
+    outline-offset: 2px;
+  }
+
+  :where(.ui-btn, .ui-seg-btn) {
+    --tone: var(--ui-accent);
+    &[data-tone="green"] { --tone: var(--ui-green); }
+    &[data-tone="amber"] { --tone: var(--ui-amber); }
+    &[data-tone="purple"] { --tone: var(--ui-purple); }
+    &[data-tone="red"] { --tone: var(--ui-red); }
+    &[data-tone="sky"] { --tone: var(--ui-sky); }
+  }
+
+  .ui-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex: none;
+    min-block-size: 28px;
+    min-inline-size: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+    background: var(--ui-raised);
+    color: var(--ui-text);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .ui-btn-icon { padding: 0; }
+  .ui-btn[data-variant="primary"] {
+    border-color: transparent;
+    background: var(--ui-accent);
+    color: #071120;
+    font-weight: 600;
+  }
+  .ui-btn[data-variant="ghost"] { background: transparent; border-color: transparent; color: var(--ui-dim); }
+  .ui-btn[data-variant="danger"] { color: var(--ui-red); }
+  .ui-btn[data-variant="chip"] {
+    min-block-size: 24px;
+    min-inline-size: 24px;
+    padding: 0 6px;
+    border-color: transparent;
+    background: transparent;
+    color: var(--ui-dim);
+    font-size: 11px;
+  }
+  .ui-btn[aria-pressed="true"], .ui-seg-btn[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--tone) 18%, var(--ui-surface));
+    color: var(--tone);
+    box-shadow: inset 0 0 0 1px var(--tone);
+  }
+  .ui-btn[aria-pressed="true"] { border-color: transparent; }
+  .ui-btn:disabled, .ui-seg-btn:disabled { opacity: 0.45; cursor: default; }
+  .ui-btn:active:not(:disabled) { scale: 0.97; }
+
+  .ui-seg {
+    display: inline-flex;
+    flex: none;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--ui-radius);
+    background: var(--ui-bg);
+    box-shadow: inset 0 0 0 1px var(--ui-border);
+  }
+  .ui-seg-btn {
+    min-block-size: 24px;
+    min-inline-size: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--ui-radius);
+    background: transparent;
+    color: var(--ui-dim);
+    font: inherit;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .ui-seg-fill { display: flex; > .ui-seg-btn { flex: 1; padding-inline: 2px; } }
+  .ui-tabs .ui-seg-btn { font-weight: 600; }
+
+  .ui-input, .ui-select {
+    min-block-size: 28px;
+    box-sizing: border-box;
+    padding: 0 8px;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius);
+    background: var(--ui-bg);
+    color: var(--ui-text);
+    font: inherit;
+  }
+  .ui-input::placeholder { color: var(--ui-dim); }
+  .ui-select { cursor: pointer; }
+  .ui-num { inline-size: 58px; text-align: end; }
+  .ui-wide { inline-size: 100%; }
+
+  .ui-range {
+    --thumb: 12px;
+    --track: 4px;
+    --fill: var(--ui-accent);
+    appearance: none;
+    min-inline-size: 0;
+    block-size: 24px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  .ui-range::-webkit-slider-runnable-track {
+    block-size: var(--track);
+    /* The fill ends under the thumb's center, which is inset by half a thumb at both ends. */
+    background: linear-gradient(to right, var(--fill) calc(var(--thumb) / 2 + var(--p, 0) * (100% - var(--thumb))), var(--ui-track) 0);
+  }
+  .ui-range::-webkit-slider-thumb {
+    appearance: none;
+    inline-size: var(--thumb);
+    block-size: var(--thumb);
+    margin-block-start: calc((var(--track) - var(--thumb)) / 2);
+    border: 0;
+    background: #fff;
+  }
+  .ui-range::-moz-range-track { block-size: var(--track); background: var(--ui-track); }
+  .ui-range::-moz-range-progress { block-size: var(--track); background: var(--fill); }
+  .ui-range::-moz-range-thumb { inline-size: var(--thumb); block-size: var(--thumb); border: 0; border-radius: 0; background: #fff; }
+  .ui-range[data-unset] { --fill: var(--ui-track); }
+
+  .ui-switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    inline-size: 100%;
+    min-block-size: 32px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: var(--ui-radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .ui-switch-track {
+    flex: none;
+    inline-size: 30px;
+    block-size: 18px;
+    box-sizing: border-box;
+    border: 1px solid transparent;
+    background: linear-gradient(#fff 0 0) 3px 50% / 10px 10px no-repeat, var(--ui-track);
+    [aria-checked="true"] > & { background: linear-gradient(#071120 0 0) 15px 50% / 10px 10px no-repeat, var(--ui-accent); }
+  }
+
+  .ui-text { display: grid; gap: 1px; min-inline-size: 0; white-space: normal; }
+  .ui-choice {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    inline-size: 100%;
+    min-block-size: 30px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: var(--ui-radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .ui-choice-dot { flex: none; box-sizing: border-box; inline-size: 16px; block-size: 16px; border: 2px solid var(--ui-track); }
+  .ui-choice[aria-pressed="true"] > .ui-choice-dot { border: 5px solid var(--ui-accent); }
+  .ui-choice:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: -2px; }
+  .ui-section + .ui-section { margin-block-start: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--ui-border-strong); }
+  .ui-section-title { padding: 4px 8px 6px; font-weight: 700; }
+  .ui-menu-btn[data-active] { border-color: var(--ui-amber); }
+  .ui-menu-value { color: var(--ui-dim); max-inline-size: 260px; overflow: hidden; text-overflow: ellipsis; }
+  [data-active] > .ui-menu-value { color: var(--ui-amber); }
+
+  .ui-badge {
+    min-inline-size: 16px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    background: var(--ui-accent);
+    color: #071120;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+  }
+
+  .ui-menu {
+    inline-size: max-content;
+    min-inline-size: 300px;
+    max-inline-size: min(380px, 96vw);
+    max-block-size: 80vh;
+    overflow: auto;
+    box-sizing: border-box;
+    padding: 8px;
+    border: 1px solid var(--ui-border-strong);
+    border-radius: var(--ui-radius-lg);
+    background: var(--ui-raised);
+    color: var(--ui-text);
+    color-scheme: dark;
+    font: 12px/1.35 var(--ui-font);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.5);
+  }
+  @supports (position-area: block-end) {
+    .ui-menu {
+      inset: auto;
+      margin: 6px 0;
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+  }
+  @supports not (position-area: block-end) {
+    .ui-menu { position: fixed; inset: auto 0 0 0; margin: 0 auto; }
+  }
+  .ui-menu hr { margin: 6px 8px; border: 0; border-block-start: 1px solid var(--ui-border); }
+  .ui-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-block-size: 34px; padding: 0 8px; }
+  .ui-row-ctl { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+
+  .ui-idfilter { display: inline-flex; align-items: center; gap: 4px; > .ui-input { inline-size: 150px; } }
+  .ui-idfilter[data-active="only"] > .ui-input { border-color: var(--ui-green); color: var(--ui-green); }
+  .ui-idfilter[data-active="exclude"] > .ui-input { border-color: var(--ui-red); color: var(--ui-red); }
+
+  /* A bare button used as a row or as text. */
+  .ui-plain { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+
+  @media (hover: hover) {
+    .ui-btn:hover:not(:disabled, [aria-pressed="true"], [data-variant="primary"]) { background: var(--ui-hover); color: var(--ui-text); }
+    .ui-btn[data-variant="danger"]:hover:not(:disabled) { color: var(--ui-red); }
+    .ui-btn[data-variant="primary"]:hover:not(:disabled) { background: #8bbcff; }
+    .ui-seg-btn:hover:not(:disabled, [aria-pressed="true"]) { background: var(--ui-hover); color: var(--ui-text); }
+    .ui-switch:hover, .ui-choice:hover { background: var(--ui-hover); }
+    .ui-input:hover, .ui-select:hover { border-color: var(--ui-border-strong); }
+  }
+  @media (pointer: coarse) {
+    .ui-btn, .ui-seg-btn, .ui-input, .ui-select, .ui-range { min-block-size: 36px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .ui-btn, .ui-seg-btn, .ui-switch, .ui-switch-track { transition: background-color 120ms, color 120ms, scale 120ms; }
+    .ui-menu:popover-open { animation: ui-menu-in 140ms ease-out; }
+  }
+  @keyframes ui-menu-in { from { opacity: 0; translate: 0 -4px; } }
+  @media (forced-colors: active) {
+    .ui-btn[aria-pressed="true"], .ui-seg-btn[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+    .ui-switch-track { border-color: ButtonText; }
+    .ui-switch[aria-checked="true"] > .ui-switch-track { background: Highlight; forced-color-adjust: none; }
+    .ui-range { appearance: auto; }
+  }
+}
+
+@layer views {
+  /* ---- Dashboard ---- */
+  .dash {
+    display: flex;
+    box-sizing: border-box;
+    inline-size: 100%;
+    overflow: hidden;
+    background: var(--ui-bg);
+  }
+  .dash-layout-alt { flex-direction: row; }
+  .dash-layout-default { flex-direction: column; gap: 8px; padding: 10px 12px; }
+  .dash-right { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; overflow: hidden; }
+  .dash-row { flex: 1; min-block-size: 0; display: grid; gap: 8px; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); }
+  .dash-panel { box-sizing: border-box; min-inline-size: 0; min-block-size: 0; overflow: hidden; background: var(--ui-surface); border: 1px solid var(--ui-border); }
+
+  /* Scoreboards (Alt: the left panel; Default/Default+: the top two rows). Each is a size container, and
+     everything in it is sized from that container through --u (1 unit = 1px of a reference box),
+     in fixed grid tracks: the boxes follow the screen and never the length of the text in them.
+     --u is set on the child, so its container units resolve against the scoreboard. */
+  .dash-left { inline-size: 33%; min-inline-size: 220px; flex: none; overflow: hidden; container-type: size; border-inline-end: 1px solid var(--ui-border); background: var(--ui-surface); }
+  .dash-left-fit {
+    --u: min(100cqi / 528, 100cqb / 860);
+    --spark-h: calc(30 * var(--u));
+    box-sizing: border-box; block-size: 100%; display: flex; flex-direction: column; justify-content: space-between;
+    padding: calc(14 * var(--u)) calc(18 * var(--u));
+  }
+  .dash-def-top { flex: 1; min-block-size: 0; container-type: size; }
+  .dash-def-fit {
+    --u: min(100cqi / 1576, 100cqb / 440);
+    --spark-h: calc(36 * var(--u));
+    block-size: 100%; display: grid; gap: 8px; grid-template-rows: minmax(0, 33fr) minmax(0, 14fr);
+  }
+
+  /* Channel cards */
+  /* Flat panel; the channel's color is a single rule along the top edge. */
+  .dash-chan { box-sizing: border-box; min-inline-size: 0; overflow: hidden; padding: calc(12 * var(--u)) calc(16 * var(--u)) calc(22 * var(--u)); background: color-mix(in srgb, var(--chan) 9%, var(--ui-raised)); border: 1px solid var(--ui-border); border-block-start: 3px solid var(--chan); white-space: nowrap; }
+  .dash-chan-head { display: flex; align-items: center; gap: calc(12 * var(--u)); margin-block-end: calc(8 * var(--u)); }
+  .dash-chan-head > img { inline-size: calc(64 * var(--u)); block-size: calc(64 * var(--u)); border-radius: 50%; object-fit: cover; flex: none; box-shadow: 0 0 0 2px var(--chan), 0 2px 8px rgb(0 0 0 / 0.7); }
+  /* Name and crown, with the 60-minute sparkline under them. */
+  .dash-chan-id { display: grid; gap: calc(4 * var(--u)); min-inline-size: 0; }
+  .dash-chan-title { display: flex; align-items: center; gap: calc(8 * var(--u)); }
+  .dash-chan-name { font-size: calc(30 * var(--u)); font-weight: 700; line-height: 1.1; }
+  .dash-chan-crown { font-size: calc(24 * var(--u)); }
+  .dash-chan-spark { inline-size: calc(140 * var(--u)); max-inline-size: 100%; }
+  .dash-count { font-weight: 800; font-size: calc(66 * var(--u)); line-height: 1; letter-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; }
+  .dash-chan-subs { margin: calc(2 * var(--u)) 0 calc(8 * var(--u)); color: var(--ui-dim); font-size: calc(16 * var(--u)); text-align: center; }
+  /* Rates: fixed column shares; the Audit column is wider for its count + time. */
+  .dash-rates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.7fr); gap: calc(8 * var(--u)); }
+  .dash-rate { min-inline-size: 0; }
+  .dash-rate > :first-child { color: var(--ui-dim); font-size: calc(14 * var(--u)); }
+  .dash-rate > :last-child { font-size: calc(18 * var(--u)); font-weight: 700; }
+  /* Audit: right-aligned to the card's edge, its time still underneath (right-aligned too). */
+  .dash-rate-audit { text-align: end; }
+  .dash-rate-audit .dash-audit small { inset-inline: auto 0; }
+  /* The audit's time sits under its count, out of the flow, so it showing or not never moves the table. */
+  .dash-audit { position: relative; }
+  .dash-audit small { position: absolute; inset-block-start: 100%; inset-inline-start: 0; color: var(--ui-dim); font-size: 0.7em; font-weight: 400; white-space: nowrap; }
+
+  /* Alt: gap block, foot (clocks + excess readout) */
+  /* The panel has no spare height: the value's room above and below comes out of its own
+     size (42 + 2 x 4 = the former 50), so the cards around it aren't squeezed. */
+  .dash-gap { display: flex; align-items: center; gap: calc(12 * var(--u)); padding: calc(4 * var(--u)) calc(16 * var(--u)); white-space: nowrap; }
+  .dash-gap-label { margin-block-end: calc(4 * var(--u)); color: var(--ui-dim); font-size: calc(15 * var(--u)); font-weight: 600; }
+  .dash-gap-value { font-size: calc(42 * var(--u)); font-weight: 800; line-height: 1; }
+  .dash-gap-lead { flex: 1; min-inline-size: 0; text-align: end; }
+  .dash-gap-lead .l { color: var(--ui-dim); font-size: calc(14 * var(--u)); }
+  .dash-gap-lead .n { font-size: calc(20 * var(--u)); font-weight: 700; }
+  .dash-foot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr); gap: calc(16 * var(--u)); align-items: stretch; }
+  .dash-foot .dash-clocks { font-size: calc(18 * var(--u)); }
+  /* Right of the clocks: takeovers at the top, excess at the bottom. 15u with line-height 1.2
+     keeps both (8 lines) within the clocks' height, so the panel doesn't grow and squeeze
+     the cards. */
+  .dash-foot-side { display: flex; flex-direction: column; justify-content: space-between; font-size: calc(15 * var(--u)); line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dash-takeovers .l { color: var(--ui-dim); font-size: 0.85em; }
+  .dash-clocks { white-space: nowrap; color: var(--ui-text); font-variant-numeric: tabular-nums; }
+  .dash-clocks > div + div { margin-block-start: 0.2em; }
+  .dash-clocks b { font-weight: 600; }
+  .dash-flag { font-size: 0.875em; font-family: 'Twemoji Country Flags', Arial, sans-serif; }
+  .dash-excess { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dash-excess .l { color: var(--ui-dim); font-size: 0.85em; }
+
+  /* Default/Default+: channels | clocks, then Sub Gap | milestone | ahead. Cards spread their content over
+     their height (space-evenly), so spare height never collects in one place. */
+  .dash-def-channels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) calc(300 * var(--u)); gap: 8px; min-block-size: 0; }
+  .dash-def-chan { display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; padding: calc(14 * var(--u)) calc(20 * var(--u)); }
+  .dash-def-chan .dash-chan-head { inline-size: 100%; margin: 0; gap: calc(14 * var(--u)); }
+  .dash-def-chan .dash-chan-head > img { inline-size: calc(92 * var(--u)); block-size: calc(92 * var(--u)); }
+  .dash-def-chan .dash-chan-name { font-size: calc(38 * var(--u)); }
+  .dash-def-chan .dash-chan-crown { font-size: calc(30 * var(--u)); }
+  .dash-def-chan .dash-chan-spark { inline-size: calc(180 * var(--u)); }
+  .dash-def-chan .dash-count { font-size: calc(84 * var(--u)); inline-size: 100%; }
+  .dash-def-chan .dash-chan-subs { margin: 0; font-size: calc(19 * var(--u)); }
+  .dash-def-rates { display: grid; grid-template-columns: auto calc(100 * var(--u)); gap: calc(3 * var(--u)) calc(10 * var(--u)); margin-inline: auto 0; font-size: calc(16 * var(--u)); }
+  .dash-def-rates > span:nth-child(odd) { color: var(--ui-dim); }
+  .dash-def-rates > span:nth-child(even) { font-weight: 700; }
+  /* Audit: its own line under the rates, not held to their columns. */
+  .dash-def-audit { grid-column: 1 / -1; font-weight: 700; }
+  .dash-def-audit > span { color: var(--ui-dim); font-weight: 400; }
+  .dash-def-tz { display: flex; flex-direction: column; justify-content: space-evenly; padding: calc(10 * var(--u)) calc(16 * var(--u)); }
+  .dash-def-tz .dash-clocks { font-size: calc(20 * var(--u)); }
+  .dash-def-speed { padding-block-start: calc(8 * var(--u)); border-block-start: 1px solid var(--ui-border); font-size: calc(20 * var(--u)); }
+  .dash-def-speed > div { color: var(--ui-dim); font-size: 0.7em; }
+  /* Same four tracks as the chart grid below (milestone spans two), so the panel edges line up. */
+  .dash-def-mid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-block-size: 0; }
+  .dash-def-gap { display: flex; flex-direction: column; align-items: center; justify-content: center; white-space: nowrap; }
+  .dash-def-gap > div { color: var(--ui-dim); font-size: calc(24 * var(--u)); font-weight: 600; margin-block-end: calc(4 * var(--u)); }
+  .dash-def-gap > b { font-size: calc(50 * var(--u)); font-weight: 800; line-height: 1; }
+  .dash-def-mile { grid-column: span 2; display: flex; flex-direction: column; justify-content: center; padding: 0 calc(14 * var(--u)); }
+  /* Column shares fit the longest lines ("1951d 03h 36m 28s", "Total Time T-Series Ahead") at this size. */
+  /* Four shared rows, centred as a block: both columns take them through subgrid, so each line sits
+     level with the one beside it and the left column's spare row falls at its bottom. */
+  .dash-def-ahead { display: grid; grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr); grid-template-rows: repeat(4, auto); align-content: center; padding: 0 calc(10 * var(--u)); white-space: nowrap; font-size: calc(19 * var(--u)); line-height: 1.3; }
+  .dash-def-ahead > div {
+    grid-row: 1 / -1; display: grid; min-inline-size: 0; overflow: hidden;
+    /* Same-cascade fallback: ignored when subgrid is supported. */
+    grid-template-rows: repeat(4, auto);
+    grid-template-rows: subgrid;
+  }
+  /* Its four lines join the subgrid rows. */
+  .dash-def-ahead .dash-excess { display: contents; }
+  .dash-def-ahead > div + div { padding-inline-start: calc(10 * var(--u)); border-inline-start: 1px solid var(--ui-border); }
+  .dash-def-ahead .l { color: var(--ui-dim); font-size: 0.8em; }
+  /* Left column: its lines centered vertically (not on the right column's four rows) and
+     right-aligned against the divider, mirroring the right column. text-align (not
+     align-items) keeps each line full-width, which text-fit needs. */
+  .dash-def-ahead > div:first-child { display: flex; flex-direction: column; justify-content: center; text-align: end; container-type: inline-size; }
+  /* A little larger than the right column. Its gap to the divider matches the right
+     column's (padding-inline-start below). */
+  .dash-def-ahead > div:first-child { font-size: 1.15em; padding-inline: calc(8 * var(--u)) calc(10 * var(--u)); }
+  /* The lead duration shrinks to fit as it gets longer. */
+  .dash-def-ahead .dash-lead-dur { text-fit: shrink 40%; }
+  @supports not (text-fit: shrink) {
+    .dash-def-ahead .dash-lead-dur { font-size: min(0.8em, 100cqi / (var(--len) * 0.6)); }
+  }
+  .dash-def-ahead b { font-weight: 700; }
+  .dash-def-ahead .dash-excess { font-size: calc(17 * var(--u)); }
+  .dash-def-grid { flex: 0 0 47%; min-block-size: 0; display: grid; gap: 8px; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-template-rows: 1fr 1fr; }
+  .dash-def-grid > div { display: flex; min-block-size: 0; min-inline-size: 0; }
+
+  .dash-card {
+    flex: 1;
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    padding: 0 8px 4px;
+    container-type: inline-size;
+    background: var(--ui-surface);
+    border: 1px solid var(--ui-border);
+  }
+  .dash-card[data-expandable] { cursor: zoom-in; }
+  .dash-card-head { display: flex; align-items: center; gap: 4px; min-block-size: 28px; margin-inline: -8px; padding-inline: 10px 4px; margin-block-end: 4px; border-block-end: 1px solid var(--ui-border); }
+  .dash-card-title { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
+  .dash-card-tools { display: inline-flex; align-items: center; flex: none; gap: 1px; }
+  .dash-card-sep { inline-size: 1px; block-size: 12px; margin: 0 3px; background: var(--ui-border-strong); }
+  .dash-card-body { flex: 1; min-block-size: 0; }
+  .dash-empty { display: flex; align-items: center; justify-content: center; color: var(--ui-dim); font-size: 13px; }
+  /* Narrow cards: only the options in use stay next to the title until hover / focus. */
+  @container (max-width: 400px) {
+    @media (hover: hover) {
+      .dash-card-head:not(:hover, :focus-within) :is(.ui-btn[aria-pressed="false"], .dash-card-sep) { display: none; }
+    }
+    .dash-card-head .ui-btn { padding-inline: 4px; }
+  }
+  @media (hover: hover) {
+    .dash-card[data-expandable]:hover { border-color: var(--ui-border-strong); }
+  }
+  @media (max-width: 820px) {
+    .dash-layout-alt { flex-direction: column; overflow-y: auto; }
+    /* A definite height: the panel is a size container. */
+    .dash-left { inline-size: 100%; block-size: 60vh; border-inline-end: 0; }
+    .dash-right { flex: none; overflow: visible; }
+    .dash-row { flex: none; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 200px; }
+  }
+
+  .dash-tip { padding: 8px 12px; border: 1px solid var(--ui-border-strong); background: var(--ui-raised); font: 12px/1.45 var(--ui-font); font-variant-numeric: tabular-nums; box-shadow: 0 8px 24px rgb(0 0 0 / 0.45); }
+  @media (prefers-reduced-motion: reduce) {
+    .dash-expand, .dash-expand > div { transition: none !important; }
+  }
+}
