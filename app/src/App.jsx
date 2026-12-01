@@ -5933,6 +5933,96 @@ const CfgChoice = ({ label, value, set, options }) => (
   </span></div>
 );
 
+// Live-mode scheduled video in the SocialBlade center box (over the SB sub count).
+// Mounts hidden SB_LIVE_VIDEO_PRELOAD_MS before SB_LIVE_VIDEO_TS (data time; Live maps Dec 2 2026 ->
+// Dec 2 2018): autoplays muted to buffer, pauses at 0, then at the exact time seeks to the
+// matching offset, unmutes, plays and shows. Joining late starts at the matching offset.
+// Hides when the video ends; the cap is a safety bound only.
+const SB_LIVE_VIDEO_ID = 'IpEQtpnGp_I';
+const SB_LIVE_VIDEO_TS = Date.UTC(2018, 11, 2, 20, 55, 27); // 15:55:27 EST
+const SB_LIVE_VIDEO_PRELOAD_MS = 10 * 1000;
+const SB_LIVE_VIDEO_CAP_MS = 50 * 60 * 1000;
+const SB_LIVE_VIDEO_ZOOM = 40;
+const SB_LIVE_VIDEO_REVEAL_MS = 0;
+const SbLiveVideo = ({ t, left, top, width, height }) => {
+  const [ended, setEnded] = useState(false);
+  const [shown, setShown] = useState(false);
+  const ref = useRef(null), tRef = useRef(t), readyRef = useRef(false), startedRef = useRef(false);
+  const heardRef = useRef(false), durRef = useRef(0), playingAtRef = useRef(0);
+  const ctRef = useRef(null), seekAtRef = useRef(0);
+  tRef.current = t;
+  const post = (o) => ref.current?.contentWindow?.postMessage(JSON.stringify(o), '*');
+  const cmd = (func, args = []) => post({ event: 'command', func, args });
+  // Captions follow the viewer's YouTube prefs; cc_load_policy=0 alone isn't reliable, so unload the module too.
+  const noCaptions = () => { cmd('unloadModule', ['captions']); cmd('unloadModule', ['cc']); };
+  const go = () => {
+    if (startedRef.current) return;
+    startedRef.current = true;
+    const off = (tRef.current - SB_LIVE_VIDEO_TS) / 1000;
+    // Already playing (muted) since the preload: only seek and unmute. A play/pause call here
+    // makes YouTube flash its pause/play icon in the middle of the video.
+    cmd('seekTo', [Math.max(0, off), true]); cmd('unMute'); noCaptions();
+    seekAtRef.current = Date.now(); ctRef.current = null; // the preload's position is stale now
+    // YouTube flashes its pause/play icon in the middle as playback (re)starts, and an iframe
+    // can't be styled from here: keep the box hidden until it has faded (sound starts on time).
+    setTimeout(() => setShown(true), SB_LIVE_VIDEO_REVEAL_MS);
+  };
+  useEffect(() => {
+    const onMsg = (e) => {
+      if (e.source !== ref.current?.contentWindow) return;
+      let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
+      const st = d?.info?.playerState ?? (d?.event === 'onStateChange' ? d.info : undefined);
+      heardRef.current = true;
+      if (d?.info?.duration > 0) durRef.current = d.info.duration;
+      // Ended, or within the last 0.3s (hides before YouTube's end screen flashes up).
+      const ct = d?.info?.currentTime, dur = durRef.current;
+      if (ct != null) ctRef.current = { v: ct, at: Date.now() };
+      if (startedRef.current && (st === 0 || (dur > 0 && ct != null && ct >= dur - 0.3))) setEnded(true);
+      if (st === 1 || st === 3) noCaptions();
+      // First muted playback = buffered and ready: keep it playing hidden (no pause, which
+      // would flash the icon later on resume) and seek back to the right spot at the start time.
+      if (st === 1 && !readyRef.current) {
+        readyRef.current = true; playingAtRef.current = Date.now();
+        if (tRef.current >= SB_LIVE_VIDEO_TS) go();
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
+  useEffect(() => {
+    if (readyRef.current && t >= SB_LIVE_VIDEO_TS) go();
+    // Fallback if the player's events stop: hide once data time passes the video's length.
+    if (startedRef.current && durRef.current > 0 && t >= SB_LIVE_VIDEO_TS + durRef.current * 1000) setEnded(true);
+    // Follow timeline seeks: if the video drifts >2s from where data time says it should be, seek it.
+    const c = ctRef.current, now = Date.now();
+    if (startedRef.current && c && now - seekAtRef.current > 3000) {
+      const want = (t - SB_LIVE_VIDEO_TS) / 1000, est = c.v + (now - c.at) / 1000;
+      if (Math.abs(want - est) > 2) { seekAtRef.current = now; ctRef.current = null; cmd('seekTo', [Math.max(0, want), true]); }
+    }
+  }, [t]);
+  // The player only reports state after the 'listening' handshake, which it can miss if sent
+  // before it's ready: repeat it until it answers (as YouTube's own iframe API does).
+  const onLoad = () => {
+    noCaptions();
+    const id = setInterval(() => { if (heardRef.current || !ref.current) clearInterval(id); else post({ event: 'listening', id: 1 }); }, 250);
+    post({ event: 'listening', id: 1 });
+  };
+  if (ended) return null;
+  // YouTube's title/control overlays are fixed-size pixels, so in a box this small they cover
+  // the video. Render the player SB_LIVE_VIDEO_ZOOM times larger and scale it down so they
+  // shrink with it; the 16:9 frame covers the box (cropped top/bottom), and pointer-events
+  // off keeps hover from bringing the overlays back.
+  const Z = SB_LIVE_VIDEO_ZOOM, vw = width, vh = width * 9 / 16;
+  return (
+    <div style={{ position:"absolute", left, top, width, height, zIndex:12, background:"#000", overflow:"hidden", pointerEvents:"none", opacity:shown ? 1 : 0 }}>
+      <iframe ref={ref} onLoad={onLoad} title="Live video"
+        src={`https://www.youtube.com/embed/${SB_LIVE_VIDEO_ID}?autoplay=1&mute=1&controls=0&disablekb=1&fs=0&cc_load_policy=0&iv_load_policy=3&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`}
+        allow="autoplay; encrypted-media" frameBorder="0"
+        style={{ position:"absolute", left:0, top:(height - vh) / 2, width:vw * Z, height:vh * Z, transform:`scale(${1 / Z})`, transformOrigin:"0 0", border:0 }}/>
+    </div>
+  );
+};
+
 // - MAIN COMPONENT -
 export default function SocialBladeLive() {
   const appMode = 'real'; // alt-scenario mode removed
@@ -6428,6 +6518,9 @@ export default function SocialBladeLive() {
   // SocialBlade chart data is only built while that view is showing (the other views never
   // read it); switching back rebuilds it in full on the first render.
   const _sbOn = view === "socialblade";
+  const showSBv2 = curTime >= SB_V2_TS;
+  // YT Music series feed only the SB V2 blocks: built only while those are on screen.
+  const _musicOn = _sbOn && showSBv2;
 
   // SB 1hr series (as in SCENARIO): one exact sample per counter update interval on a fixed
   // grid, so every point but the live end stays put from frame to frame, plus the live end
@@ -6451,7 +6544,7 @@ export default function SocialBladeLive() {
   // YT Music 1hr series for the SB V2 Music block (AltScen only).
   const tMinMusic1h = Math.max(MUSIC_RAW.length ? MUSIC_RAW[0].t : 0, curTime - HOUR_MS);
   const music1hData = useMemo(() => {
-    if (!_sbOn || !MUSIC_RAW.length) return [];
+    if (!_musicOn || !MUSIC_RAW.length) return [];
     if (curTime < MUSIC_RAW[0].t || curTime > MUSIC_RAW[MUSIC_RAW.length - 1].t) return [];
     if (useNoise) return buildChannelNoisyWindow('music', 'mt', rtPeriodSec, tMinMusic1h, curTime);
     const pts = [];
@@ -6460,7 +6553,7 @@ export default function SocialBladeLive() {
       if (v != null) pts.push({ t, mt: v });
     }
     return pts;
-  }, [_sbOn, tMinMusic1h, curTime, useNoise, rtPeriodSec, realDataReady]);
+  }, [_musicOn, tMinMusic1h, curTime, useNoise, rtPeriodSec, realDataReady]);
 
   const gap1hData = useMemo(() => _sbOn ? _sb1hSeries(tMinGap1h, gapTime, "g", rd => rd.pdp - rd.ts) : [],
     [_sbOn, tMinGap1h, gapTime, _sb1hStep, realDataReady, rdLerp]);
@@ -6582,7 +6675,7 @@ export default function SocialBladeLive() {
     return music - (ch === 'pdp' ? rd.pdp : rd.ts);
   };
   const _musicGapRange = (ch, t0, tEnd, step, gridded) => {
-    if (!_sbOn || !MUSIC_RAW.length) return [];
+    if (!_musicOn || !MUSIC_RAW.length) return [];
     const pts = [];
     for (let t = gridded ? Math.ceil(t0 / step) * step : t0; t < tEnd; t += step) {
       const g = _musicGapSample(t, ch);
@@ -6594,17 +6687,17 @@ export default function SocialBladeLive() {
   };
   const _musicStep1h = (useNoise ? Math.max(1, Math.round(rtPeriodSec)) : 60) * 1000;
   const musicPdpGap1hData = useMemo(() => _musicGapRange('pdp', tMinGap1h, gapTime, _musicStep1h, true),
-    [_sbOn, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
+    [_musicOn, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
   const musicTsGap1hData = useMemo(() => _musicGapRange('ts', tMinGap1h, gapTime, _musicStep1h, true),
-    [_sbOn, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
+    [_musicOn, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
   const musicPdpGap1dData = useMemo(() => _musicGapRange('pdp', tMinGap1d, _gap1dKey * _gap1dQuantum, _gap1dStep, true),
-    [_sbOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
+    [_musicOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
   const musicTsGap1dData = useMemo(() => _musicGapRange('ts', tMinGap1d, _gap1dKey * _gap1dQuantum, _gap1dStep, true),
-    [_sbOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
+    [_musicOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
   const musicPdpHistGapData = useMemo(() => _musicGapRange('pdp', _histTStart, _histKey * _histQuantum, _histStep, false),
-    [_sbOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
+    [_musicOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
   const musicTsHistGapData = useMemo(() => _musicGapRange('ts', _histTStart, _histKey * _histQuantum, _histStep, false),
-    [_sbOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
+    [_musicOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
   const ticksPdp1h = useMemo(() => getSbTimeTicks(tMinPdp1h, pdpTime, 521), [tMinPdp1h, pdpTime, dispTz]);
   const ticksTs1h  = useMemo(() => getSbTimeTicks(tMinTs1h, tsTime, 541),  [tMinTs1h, tsTime, dispTz]);
   const ticksGap1h = useMemo(() => get15MinTicks(tMinGap1h, gapTime), [tMinGap1h, gapTime]);
@@ -6641,13 +6734,16 @@ export default function SocialBladeLive() {
   _sbWasOn.current = _sbOn;
   const smoothEnabled = isRTMode && playing && effectiveMult <= 100;
   const sbSmoothEnabled = smoothEnabled && _sbSettled;
+  const _musicWasOn = useRef(_musicOn);
+  const musicSmoothEnabled = sbSmoothEnabled && _musicOn && _musicWasOn.current;
+  _musicWasOn.current = _musicOn;
   // 1hr total charts: when Real Bounds is on, the round domain is computed HERE
   // (roundDomain) and eased by useSmoothBounds - handing recharts 'auto' instead
   // would re-pick the bounds instantly, so threshold crossings snapped the whole
   // chart with no transition (the gap sparklines' eased look was missing).
   const _sDomPdp1h   = useSmoothBounds(roundDomain(domPdp1h),   smoothDur, sbSmoothEnabled);
   const _sDomTs1h    = useSmoothBounds(roundDomain(domTs1h),    smoothDur, sbSmoothEnabled);
-  const sDomMusic1h  = useSmoothBounds(roundDomain(domMusic1h), smoothDur, sbSmoothEnabled);
+  const sDomMusic1h  = useSmoothBounds(roundDomain(domMusic1h), smoothDur, musicSmoothEnabled);
   const _sDomGap1h   = useSmoothBounds(roundDomain(domGap1h),   smoothDur, sbSmoothEnabled);
   const _sDomGap1d   = useSmoothBounds(roundDomain(domGap1d),   smoothDur, sbSmoothEnabled);
   // SB V2 Music gap sparklines (Music/PDP, or Music/TS once TS leads): same rounded,
@@ -6657,8 +6753,8 @@ export default function SocialBladeLive() {
     [_musicVsTs, musicTsGap1hData, musicPdpGap1hData, tMinGap1h, gapTime]);
   const domMusicGap1d = useMemo(() => getRange(_musicVsTs ? musicTsGap1dData : musicPdpGap1dData, ["g"], tMinGap1d, gapTime, null),
     [_musicVsTs, musicTsGap1dData, musicPdpGap1dData, tMinGap1d, gapTime]);
-  const sDomMusicGap1h = useSmoothBounds(roundDomain(domMusicGap1h), smoothDur, sbSmoothEnabled);
-  const sDomMusicGap1d = useSmoothBounds(roundDomain(domMusicGap1d), smoothDur, sbSmoothEnabled);
+  const sDomMusicGap1h = useSmoothBounds(roundDomain(domMusicGap1h), smoothDur, musicSmoothEnabled);
+  const sDomMusicGap1d = useSmoothBounds(roundDomain(domMusicGap1d), smoothDur, musicSmoothEnabled);
   // SB 60min total charts: plain x domains (the useSmoothBounds x-easing is not used).
   const sXPdp1h   = [tMinPdp1h, pdpTime];
   const sXTs1h    = [tMinTs1h, tsTime];
@@ -7191,7 +7287,6 @@ export default function SocialBladeLive() {
     );
   };
 
-  const showSBv2 = curTime >= SB_V2_TS;
   const showMidMode = curTime >= TS_SLOWDOWN_TS;
   // Non-alt: V2 is always in the Music / T-Series / PewDiePie order (TS already leads).
   const showTsOverMode = !ALT_SCEN || curTime >= TS_LEAD_TS;
@@ -7989,7 +8084,7 @@ export default function SocialBladeLive() {
   // Raw-minus-smooth delta chart data: 1h window, 10s step, both channels.
   // Only meaningful when smooth binary is loaded (rawMode=false) and raw alt buffer is ready.
   const rdRawDeltaData = useMemo(() => {
-    if (!dashRawDelta || rawMode || !_realDataBuf || !_rawAltBuf) return [];
+    if (view !== 'dashboard' || !dashShowCharts || !dashRawDelta || rawMode || !_realDataBuf || !_rawAltBuf) return [];
     const tEnd = curTime;
     const tStart = Math.max(tEnd - HOUR_MS, REAL_DATA_START_MS);
     const out = [];
@@ -7999,7 +8094,7 @@ export default function SocialBladeLive() {
       out.push({ t, pdp: _rawAltBuf[idx*2] - _realDataBuf[idx*2], ts: _rawAltBuf[idx*2+1] - _realDataBuf[idx*2+1] });
     }
     return out;
-  }, [dashRawDelta, rawMode, realDataReady, rawAltReady, curTime]);
+  }, [view, dashShowCharts, dashRawDelta, rawMode, realDataReady, rawAltReady, curTime]);
 
 
   const dashGetRange = (data, keys, tCur, tMin) => {
@@ -9086,6 +9181,8 @@ export default function SocialBladeLive() {
           bgExtendLeft: 580 - _sbColL,
           bgClipW: _sbColR - 580,
         })}
+        {liveUrl && curTime >= SB_LIVE_VIDEO_TS - SB_LIVE_VIDEO_PRELOAD_MS && curTime < SB_LIVE_VIDEO_TS + SB_LIVE_VIDEO_CAP_MS &&
+          <SbLiveVideo t={curTime} left={_sbColL} top={377} width={_sbColR - _sbColL} height={80}/>}
 
         {/* = Sub Gap Text = */}
         <div style={{ position:"absolute", left:812, top:456, fontFamily:"Times New Roman, serif", color:"#fff", zIndex:10, whiteSpace:"nowrap", overflow:"visible" }}>

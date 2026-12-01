@@ -56,7 +56,7 @@ export const FLARE_NEWS_ENTRIES = [
   { ms: Date.UTC(2018, 10, 29, 17, 0, 0), label: "", text: "Nov 29 - A hacker makes a claimed 50,000 printers print messages telling people to subscribe to PewDiePie", windowHours: 72 },   // 12:00 EST (exact time unknown)
   { ms: Date.UTC(2018, 10, 30, 10, 0, 0), label: "", text: "Nov 30 - T-Series releases Dilbar Arabic Version", windowHours: 48 },   // 5:00 EST
   { ms: Date.UTC(2018, 11, 2, 18, 15, 0), label: "", text: "Dec 2 - PewDiePie uploads \"SUBSCRIBE GODDAMMIT\"", windowHours: 72 },   // 13:15 EST
-  { ms: Date.UTC(2018, 11, 2, 20, 57, 0), label: "", text: "Markiplier is live with a stream titled \"I Literally Won't Shut Up Until You Subscribe To PewDiePie\"", windowHours: 2819 / 3600 },   // 15:57 EST until 16:44 EST, when the one below replaces it
+  { ms: Date.UTC(2018, 11, 2, 20, 55, 37), label: "", text: "Markiplier is live with a stream titled \"I Literally Won't Shut Up Until You Subscribe To PewDiePie\"", windowHours: 2902 / 3600 },   // 15:55:37 EST (live video start + 10s) until 16:44 EST, when the one below replaces it
   { ms: Date.UTC(2018, 11, 2, 21, 44, 0), label: "", text: "Dec 2 - Markiplier does a livestream titled \"I Literally Won't Shut Up Until You Subscribe To PewDiePie\", leading to a huge increase in PewDiePie's sub count", windowHours: 96 },   // 16:44 EST, when the stream ends
   { ms: Date.UTC(2018, 11, 2, 21, 0, 0), label: "", text: "T-Series was under 20,000 subscribers away from overtaking PewDiePie", windowHours: 96 },
   { ms: Date.UTC(2018, 11, 3, 16, 0, 0), label: "", text: "PewDiePie gained over 540k subscribers on Dec 2", windowHours: 77 },
