@@ -4529,6 +4529,53 @@ const DashSpark = ({ch, curTime, color, height = 30, stripAudits = false, smooth
   );
 };
 
+// Scoreboard background: the channel's total subs over the last 24h as a full-card area chart.
+// `data` is the 24h total series from _altBuildTotalData (same adaptive buckets as the dashboard's
+// 24h charts); the window [curTime - 24h, curTime] slides every frame, its left edge interpolated
+// and its right edge the live count (`live`), like the total-subs chart.
+const DASH_DEF_STYLE = "bg";   // Default scoreboard style: "bg" (this) or "spark" (60-min sparkline under the name)
+const DashBgSpark = ({data, k, curTime, live, color}) => {
+  const gid = "bgs" + React.useId().replace(/[^a-zA-Z0-9]/g, "");
+  const paths = useMemo(() => {
+    // Under 24h of data so far: the window starts at the data's start, not 24h back.
+    const t0 = Math.max(curTime - DAY_MS, REAL_DATA_START_MS), w = curTime - t0, pts = [];
+    if (!(w > 0)) return null;
+    for (let i = 0; i < data.length; i++) {
+      const d = data[i], v = d[k];
+      if (v == null || d.t >= curTime) continue;
+      if (d.t < t0) {
+        const n = data[i + 1];
+        if (n && n.t > t0 && n[k] != null) pts.push([t0, v + (n[k] - v) * (t0 - d.t) / (n.t - d.t)]);
+        continue;
+      }
+      pts.push([d.t, v]);
+    }
+    if (live != null) pts.push([curTime, live]);
+    if (pts.length < 2) return null;
+    let lo = Infinity, hi = -Infinity;
+    for (const [, v] of pts) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    const span = hi - lo || 1;
+    // Line spans 8%-92% of the height so the stroke never touches the edges.
+    let line = "";
+    for (const [t, v] of pts) line += (line ? "L" : "M") + ((t - t0) / w * 100).toFixed(3) + " " + (92 - (v - lo) / span * 84).toFixed(3);
+    const x0 = ((pts[0][0] - t0) / w * 100).toFixed(3);
+    return { line, area: line + `L100 100L${x0} 100Z` };
+  }, [data, k, curTime, live]);
+  if (!paths) return null;
+  return (
+    <svg className="dash-bg-spark" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor={color} stopOpacity="0.35"/>
+          <stop offset="1" stopColor={color} stopOpacity="0"/>
+        </linearGradient>
+      </defs>
+      <path d={paths.area} fill={`url(#${gid})`} stroke="none"/>
+      <path d={paths.line} fill="none" stroke={color} strokeOpacity="0.8" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round"/>
+    </svg>
+  );
+};
+
 // Returns ReferenceDot elements for the last visible point on each line.
 // Monotone cubic (Fritsch-Carlson) interpolation matching recharts type="monotone".
 // Finds the 4 surrounding points and applies hermite cubic with monotone slope constraints.
@@ -4629,9 +4676,11 @@ const DashAxesLayer = ({ axId: id, axColors: d, xAxisMap, yAxisMap }) => {
     const snap = v => Math.round(v) + 0.5;
     return (
       <g style={{ pointerEvents: "none" }}>
+        {/* Plot-area outline: shows exactly where the data box starts and ends. */}
+        <rect x={snap(x0)} y={snap(yt)} width={Math.round(x1 - x0)} height={Math.round(y1 - yt)} fill="none" stroke="#30364a"/>
         {dashValueTicks(id, lo, hi, y1 - yt).map(k => { const y = ys(k.v); return (
           <g key={"y" + k.v}>
-            <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke="#222736"/>
+            <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke="#2c3244" strokeDasharray="2 3"/>
             <text x={x0 - 6} y={y + 3.5} textAnchor="end" fill={d.DIM} style={DASH_TICK_FONT}>{k.label}</text>
           </g>); })}
         {ticks.map(k => {
@@ -4639,7 +4688,7 @@ const DashAxesLayer = ({ axId: id, axColors: d, xAxisMap, yAxisMap }) => {
           const hide = pins && (x - hw < x0 + w(a) / 2 + 9 || x + hw > x1 - w(b) / 2 - 9);
           return (
             <g key={"x" + k.t}>
-              <line x1={snap(x)} x2={snap(x)} y1={yt} y2={y1} stroke={k.day ? "#30364a" : "#222736"}/>
+              <line x1={snap(x)} x2={snap(x)} y1={yt} y2={y1} stroke={k.day ? "#3a4157" : "#2c3244"} strokeDasharray="2 3"/>
               {!hide && <text x={x} y={y1 + 15} textAnchor="middle" fill={d.DIM} style={DASH_TICK_FONT}>{k.label}</text>}
             </g>);
         })}
@@ -5934,34 +5983,70 @@ const CfgChoice = ({ label, value, set, options }) => (
 );
 
 // Live-mode scheduled video in the SocialBlade center box (over the SB sub count).
-// Mounts hidden SB_LIVE_VIDEO_PRELOAD_MS before SB_LIVE_VIDEO_TS (data time; Live maps Dec 2 2026 ->
-// Dec 2 2018): autoplays muted to buffer, pauses at 0, then at the exact time seeks to the
-// matching offset, unmutes, plays and shows. Joining late starts at the matching offset.
-// Hides when the video ends; the cap is a safety bound only.
-const SB_LIVE_VIDEO_ID = 'IpEQtpnGp_I';
-const SB_LIVE_VIDEO_TS = Date.UTC(2018, 11, 2, 20, 55, 27); // 15:55:27 EST
-const SB_LIVE_VIDEO_PRELOAD_MS = 10 * 1000;
-const SB_LIVE_VIDEO_CAP_MS = 50 * 60 * 1000;
-const SB_LIVE_VIDEO_ZOOM = 40;
+// Scheduled videos in the SocialBlade center box, in Live or Dev mode. Each mounts hidden
+// SB_LIVE_VIDEO_PRELOAD_MS before its ts (data time; Live maps the real clock to Oct-Dec 2018 /
+// Jan-Sep 2019), plays muted to buffer, then at ts rewinds to the matching offset, unmutes and
+// shows. Joining late starts at the matching offset. Hides when the video ends; cap is a safety bound.
+const SB_LIVE_VIDEOS = [
+  { id: 'IpEQtpnGp_I', ts: Date.UTC(2018, 11, 2, 20, 55, 27), capMs: 50 * 60 * 1000 },        // Dec 2 15:55:27 EST, Markiplier
+  { id: 'eBlc9FN_2WY', ts: Date.UTC(2018, 11, 11, 20, 30, 52), capMs: (12 + 3) * 60 * 1000 },  // Dec 11 15:30:52 EST, 12m, TGFbro
+  { id: 'PbavOFZn1uY', ts: Date.UTC(2019, 1, 3, 16, 48, 57), capMs: (38 + 3) * 60 * 1000 },    // Feb 3 11:48:57 EST, 38m
+  { id: '71FLPvjHVj0', ts: Date.UTC(2019, 1, 3, 17, 7, 27), capMs: (84 + 3) * 60 * 1000 },    // Feb 3 12:07:27 EST, 1h 24m, replaces the one above
+  { id: 'piZPFIhbMn8', ts: Date.UTC(2019, 1, 10, 16, 1, 29), capMs: (11 + 3) * 60 * 1000 },    // Feb 10 11:01:29 EST, 11m
+  { id: 'RPctoi-Rt34', ts: Date.UTC(2019, 1, 10, 16, 40, 7), capMs: (3 + 3) * 60 * 1000 },     // Feb 10 11:40:07 EST, 3m
+  { id: 'qNaC084uBak', ts: Date.UTC(2019, 1, 10, 16, 55, 8), capMs: (95 + 3) * 60 * 1000 },    // Feb 10 11:55:08 EST, 1h 35m
+  { id: 'VJ5WN1ClqSA', ts: Date.UTC(2019, 1, 13, 16, 31, 58), capMs: (97 + 3) * 60 * 1000 },   // Feb 13 11:31:58 EST (2:24 in = 11:34:22), 1h 37m
+  { id: 'pl8cagt9gK0', ts: Date.UTC(2019, 1, 17, 17, 10, 46), capMs: (114 + 3) * 60 * 1000 },  // Feb 17 12:10:46 EST, 1h 54m
+  { id: 'sL3EcNr7CNc', ts: Date.UTC(2019, 1, 22, 17, 46, 23), capMs: (62 + 3) * 60 * 1000 },   // Feb 22 12:46:23 EST, 1h 02m
+  { id: '_3gkW578EP4', ts: Date.UTC(2019, 2, 9, 16, 17, 22), capMs: (9 + 3) * 60 * 1000 },     // Mar 9 11:17:22 EST, 8m 40s
+];
+const SB_LIVE_VIDEO_PRELOAD_MS = 30 * 1000;
+// ?vzoom=N overrides the zoom (a cloud/OBS-style browser without a GPU may choke on a huge player);
+// ?vdebug (or Dev mode) shows the player's state/errors in the box.
+const _sbVidQ = new URLSearchParams(location.search);
+const SB_LIVE_VIDEO_ZOOM = Math.max(1, Number(_sbVidQ.get('vzoom')) || 40);
+const SB_LIVE_VIDEO_DEBUG = _sbVidQ.has('vdebug');
 const SB_LIVE_VIDEO_REVEAL_MS = 0;
-const SbLiveVideo = ({ t, left, top, width, height }) => {
+const SbLiveVideo = ({ video, t, left, top, width, height, debug }) => {
+  const VTS = video.ts;
   const [ended, setEnded] = useState(false);
   const [shown, setShown] = useState(false);
   const ref = useRef(null), tRef = useRef(t), readyRef = useRef(false), startedRef = useRef(false);
   const heardRef = useRef(false), durRef = useRef(0), playingAtRef = useRef(0);
   const ctRef = useRef(null), seekAtRef = useRef(0);
+  const endedRef = useRef(false), mutedFallbackRef = useRef(false), lastStRef = useRef(null);
+  const mountedEarlyRef = useRef(t < VTS);
+  const [dbg, setDbg] = useState('loading');
   tRef.current = t;
   const post = (o) => ref.current?.contentWindow?.postMessage(JSON.stringify(o), '*');
   const cmd = (func, args = []) => post({ event: 'command', func, args });
   // Captions follow the viewer's YouTube prefs; cc_load_policy=0 alone isn't reliable, so unload the module too.
   const noCaptions = () => { cmd('unloadModule', ['captions']); cmd('unloadModule', ['cc']); };
+  // Chrome pauses a video that is unmuted without a click on the page first (e.g. right after a
+  // refresh). Then: keep playing muted, and turn the sound on at the first click/key anywhere.
+  const muteFallback = () => {
+    if (mutedFallbackRef.current || endedRef.current) return;
+    mutedFallbackRef.current = true;
+    cmd('mute'); cmd('playVideo');
+    const onGesture = () => {
+      window.removeEventListener('pointerdown', onGesture, true); window.removeEventListener('keydown', onGesture, true);
+      mutedFallbackRef.current = false;
+      cmd('unMute'); cmd('setVolume', [100]); cmd('playVideo');
+    };
+    window.addEventListener('pointerdown', onGesture, true); window.addEventListener('keydown', onGesture, true);
+  };
+  // After unmuting, check it is still playing; if not, sound was blocked.
+  const checkSound = () => setTimeout(() => { if (lastStRef.current !== 1) muteFallback(); }, 1500);
   const go = () => {
     if (startedRef.current) return;
     startedRef.current = true;
-    const off = (tRef.current - SB_LIVE_VIDEO_TS) / 1000;
+    const off = (tRef.current - VTS) / 1000;
     // Already playing (muted) since the preload: only seek and unmute. A play/pause call here
     // makes YouTube flash its pause/play icon in the middle of the video.
-    cmd('seekTo', [Math.max(0, off), true]); cmd('unMute'); noCaptions();
+    cmd('seekTo', [Math.max(0, off), true]); cmd('unMute'); cmd('setVolume', [100]); noCaptions();
+    // Never got going during the preload (autoplay blocked / slow browser): ask it to play now.
+    if (!readyRef.current) cmd('playVideo');
+    else checkSound();
     seekAtRef.current = Date.now(); ctRef.current = null; // the preload's position is stale now
     // YouTube flashes its pause/play icon in the middle as playback (re)starts, and an iframe
     // can't be styled from here: keep the box hidden until it has faded (sound starts on time).
@@ -5973,30 +6058,50 @@ const SbLiveVideo = ({ t, left, top, width, height }) => {
       let d; try { d = typeof e.data === 'string' ? JSON.parse(e.data) : e.data; } catch { return; }
       const st = d?.info?.playerState ?? (d?.event === 'onStateChange' ? d.info : undefined);
       heardRef.current = true;
+      if (st != null) lastStRef.current = st;
+      if (debug) {
+        const ST = { '-1':'not started', 0:'ended', 1:'playing', 2:'paused', 3:'buffering', 5:'cued' };
+        const ER = { 2:'bad video id', 5:'player error', 100:'video removed/private', 101:'embedding disabled', 150:'embedding disabled' };
+        if (d?.event === 'onError') setDbg('error: ' + (ER[d.info] ?? d.info));
+        else if (st != null) setDbg((ST[st] ?? 'state ' + st) + (d?.info?.muted != null ? (d.info.muted ? ', muted' : ', sound on') : ''));
+      }
       if (d?.info?.duration > 0) durRef.current = d.info.duration;
       // Ended, or within the last 0.3s (hides before YouTube's end screen flashes up).
       const ct = d?.info?.currentTime, dur = durRef.current;
       if (ct != null) ctRef.current = { v: ct, at: Date.now() };
-      if (startedRef.current && (st === 0 || (dur > 0 && ct != null && ct >= dur - 0.3))) setEnded(true);
+      if (startedRef.current && (st === 0 || (dur > 0 && ct != null && ct >= dur - 0.3))) { endedRef.current = true; setEnded(true); }
       if (st === 1 || st === 3) noCaptions();
+      // Paused or cued for any reason (tab/background throttling, ad, glitch): resume it.
+      if ((st === 2 || st === 5) && !endedRef.current) {
+        if (startedRef.current && !navigator.userActivation?.hasBeenActive) muteFallback();
+        else cmd('playVideo');
+      }
       // First muted playback = buffered and ready: keep it playing hidden (no pause, which
       // would flash the icon later on resume) and seek back to the right spot at the start time.
       if (st === 1 && !readyRef.current) {
         readyRef.current = true; playingAtRef.current = Date.now();
-        if (tRef.current >= SB_LIVE_VIDEO_TS) go();
+        if (startedRef.current) {
+          // Started before the player was ready, so those commands were lost: resend them.
+          cmd('seekTo', [Math.max(0, (tRef.current - VTS) / 1000), true]);
+          if (!mutedFallbackRef.current) { cmd('unMute'); cmd('setVolume', [100]); checkSound(); }
+          seekAtRef.current = Date.now(); ctRef.current = null;
+        } else if (tRef.current >= VTS) go();
       }
     };
     window.addEventListener('message', onMsg);
     return () => window.removeEventListener('message', onMsg);
   }, []);
   useEffect(() => {
-    if (readyRef.current && t >= SB_LIVE_VIDEO_TS) go();
+    // At the start time: go once the muted preload is playing. If it was mounted before the
+    // start (on-time case) go anyway, even if the preload never got going. Joining late (page
+    // refresh mid-video) waits for the player, so the seek isn't sent before it can take it.
+    if (t >= VTS && (readyRef.current || mountedEarlyRef.current)) go();
     // Fallback if the player's events stop: hide once data time passes the video's length.
-    if (startedRef.current && durRef.current > 0 && t >= SB_LIVE_VIDEO_TS + durRef.current * 1000) setEnded(true);
+    if (startedRef.current && durRef.current > 0 && t >= VTS + durRef.current * 1000) setEnded(true);
     // Follow timeline seeks: if the video drifts >2s from where data time says it should be, seek it.
     const c = ctRef.current, now = Date.now();
     if (startedRef.current && c && now - seekAtRef.current > 3000) {
-      const want = (t - SB_LIVE_VIDEO_TS) / 1000, est = c.v + (now - c.at) / 1000;
+      const want = (t - VTS) / 1000, est = c.v + (now - c.at) / 1000;
       if (Math.abs(want - est) > 2) { seekAtRef.current = now; ctRef.current = null; cmd('seekTo', [Math.max(0, want), true]); }
     }
   }, [t]);
@@ -6010,15 +6115,17 @@ const SbLiveVideo = ({ t, left, top, width, height }) => {
   if (ended) return null;
   // YouTube's title/control overlays are fixed-size pixels, so in a box this small they cover
   // the video. Render the player SB_LIVE_VIDEO_ZOOM times larger and scale it down so they
-  // shrink with it; the 16:9 frame covers the box (cropped top/bottom), and pointer-events
-  // off keeps hover from bringing the overlays back.
+  // shrink with it. The full 16:9 frame is shown (no crop), centred on the box: above the gap
+  // charts and SB card, below the zIndex-10 tables; pointer-events off keeps hover from
+  // bringing the overlays back.
   const Z = SB_LIVE_VIDEO_ZOOM, vw = width, vh = width * 9 / 16;
   return (
-    <div style={{ position:"absolute", left, top, width, height, zIndex:12, background:"#000", overflow:"hidden", pointerEvents:"none", opacity:shown ? 1 : 0 }}>
+    <div style={{ position:"absolute", left, top:top + (height - vh) / 2, width:vw, height:vh, zIndex:9, background:"#000", overflow:"hidden", pointerEvents:"none", opacity:(shown || debug) ? 1 : 0 }}>
       <iframe ref={ref} onLoad={onLoad} title="Live video"
-        src={`https://www.youtube.com/embed/${SB_LIVE_VIDEO_ID}?autoplay=1&mute=1&controls=0&disablekb=1&fs=0&cc_load_policy=0&iv_load_policy=3&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`}
+        src={`https://www.youtube.com/embed/${video.id}?autoplay=1&mute=1&controls=0&disablekb=1&fs=0&cc_load_policy=0&iv_load_policy=3&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`}
         allow="autoplay; encrypted-media" frameBorder="0"
-        style={{ position:"absolute", left:0, top:(height - vh) / 2, width:vw * Z, height:vh * Z, transform:`scale(${1 / Z})`, transformOrigin:"0 0", border:0 }}/>
+        style={{ position:"absolute", left:0, top:0, width:vw * Z, height:vh * Z, transform:`scale(${1 / Z})`, transformOrigin:"0 0", border:0 }}/>
+      {debug && <div style={{ position:"absolute", left:2, top:2, font:"bold 9px monospace", color:"#0f0", background:"rgba(0,0,0,.8)", padding:"0 3px" }}>{dbg}</div>}
     </div>
   );
 };
@@ -8081,6 +8188,16 @@ export default function SocialBladeLive() {
   }, [view, dashShowCharts, dashWin,
     _altDashBucket.key, _altDashBucket.quantum, _altDashBucket.step, realDataReady, exChartsOn]);
 
+  // Default scoreboard background (DASH_DEF_STYLE "bg"): 24h totals, rebuilt once per bucket quantum.
+  const dashBgTotalData = useMemo(() => {
+    if (view !== 'dashboard' || !dashDefaultLayout || DASH_DEF_STYLE !== "bg") return [];
+    const pts = _altBuildTotalData(_altGap24hBucket);
+    // Filter Audits: strip the cumulative audit out of the totals, like the old sparkline.
+    return effectiveFilterAudits
+      ? pts.map(d => ({ ...d, pt: d.pt == null ? null : d.pt - _altCumAuditAt(d.t, "pdp"), tt: d.tt == null ? null : d.tt - _altCumAuditAt(d.t, "ts") }))
+      : pts;
+  }, [view, dashDefaultLayout, _altGap24hBucket.key, _altGap24hBucket.quantum, _altGap24hBucket.step, realDataReady, exChartsOn, effectiveFilterAudits]);
+
   // Raw-minus-smooth delta chart data: 1h window, 10s step, both channels.
   // Only meaningful when smooth binary is loaded (rawMode=false) and raw alt buffer is ready.
   const rdRawDeltaData = useMemo(() => {
@@ -8496,8 +8613,8 @@ export default function SocialBladeLive() {
     : <span className="dash-audit" style={{color:a.mag>=0?"#4ade80":"#f87171"}}><CasinoStatic value={Math.round(a.mag)} signed/><small>({_dashClock(a.ms)})</small></span>;
 
   // LAYOUT: Dashboard channel cards (Default / Alt) - see LAYOUTS.md
-  // The channel's 60-minute sparkline sits under its name.
-  const dashChanHead = (chan, leading, extra = null) => (
+  // The channel's 60-minute sparkline sits under its name (unless `noSpark`).
+  const dashChanHead = (chan, leading, extra = null, noSpark = false) => (
     <div className="dash-chan-head">
       <img src={chan.icon} alt=""/>
       <div className="dash-chan-id">
@@ -8505,7 +8622,7 @@ export default function SocialBladeLive() {
           <span className="dash-chan-name" style={{color:chan.color}}>{chan.name}</span>
           <span className="dash-chan-crown" role="img" aria-label="Ahead" style={{visibility:leading?"visible":"hidden"}}>👑</span>
         </div>
-        <div className="dash-chan-spark"><DashSpark key={realDataReady} ch={chan.ch} curTime={curTime} smooth={rdLerp} stripAudits={effectiveFilterAudits} color={chan.color} height="var(--spark-h)"/></div>
+        {!noSpark && <div className="dash-chan-spark"><DashSpark key={realDataReady} ch={chan.ch} curTime={curTime} smooth={rdLerp} stripAudits={effectiveFilterAudits} color={chan.color} height="var(--spark-h)"/></div>}
       </div>
       {extra}
     </div>
@@ -8521,8 +8638,16 @@ export default function SocialBladeLive() {
       </div>}
     </div>
   );
+  // Default scoreboard style (DASH_DEF_STYLE). "bg": 24h total-subs area chart across the card, name
+  // centred on the avatar. "spark": the previous look, a 60-min sparkline under the name (CSS: .dash-def-spark).
+  const _bgLiveRaw = DASH_DEF_STYLE === "bg" ? _altPdpTsAt(curTime) : null;
+  const _bgLive = _bgLiveRaw && effectiveFilterAudits
+    ? { pt: _bgLiveRaw.pt - _altCumAuditAt(curTime, "pdp"), tt: _bgLiveRaw.tt - _altCumAuditAt(curTime, "ts") }
+    : _bgLiveRaw;
   const dashDefaultChannel = (chan, leading, subsLabel, showRates) => (
-    <div className="dash-chan dash-def-chan" style={{"--chan":chan.color}}>
+    <div className={"dash-chan dash-def-chan dash-def-" + DASH_DEF_STYLE} style={{"--chan":chan.color}}>
+      {DASH_DEF_STYLE === "bg" && <DashBgSpark data={dashBgTotalData} k={chan.ch === "pdp" ? "pt" : "tt"} curTime={curTime}
+        live={_bgLive ? (chan.ch === "pdp" ? _bgLive.pt : _bgLive.tt) : null} color={chan.color}/>}
       {dashChanHead(chan, leading, showRates && <div className="dash-def-rates">
         {[0,1,2].map(i=>(
           <React.Fragment key={i}>
@@ -8531,7 +8656,7 @@ export default function SocialBladeLive() {
           </React.Fragment>
         ))}
         <div className="dash-def-audit"><span>Audit:</span> {dashAuditValue(chan.lastAudit)}</div>
-      </div>)}
+      </div>, DASH_DEF_STYLE === "bg")}
       <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
       <div className="dash-chan-subs">{subsLabel}</div>
     </div>
@@ -9181,8 +9306,11 @@ export default function SocialBladeLive() {
           bgExtendLeft: 580 - _sbColL,
           bgClipW: _sbColR - 580,
         })}
-        {liveUrl && curTime >= SB_LIVE_VIDEO_TS - SB_LIVE_VIDEO_PRELOAD_MS && curTime < SB_LIVE_VIDEO_TS + SB_LIVE_VIDEO_CAP_MS &&
-          <SbLiveVideo t={curTime} left={_sbColL} top={377} width={_sbColR - _sbColL} height={80}/>}
+        {/* Started videos: only the latest plays (a newer one replaces an older one at its ts).
+            Videos still before their ts are preloading hidden, alongside whatever is playing. */}
+        {(liveUrl || devMode) && SB_LIVE_VIDEOS.filter((v, i, a) => curTime >= v.ts - SB_LIVE_VIDEO_PRELOAD_MS && curTime < v.ts + v.capMs
+            && !a.some(w => w.ts > v.ts && w.ts <= curTime && curTime < w.ts + w.capMs)).map(v =>
+          <SbLiveVideo key={v.id} video={v} debug={devMode || SB_LIVE_VIDEO_DEBUG} t={curTime} left={_sbColL} top={377} width={_sbColR - _sbColL} height={80}/>)}
 
         {/* = Sub Gap Text = */}
         <div style={{ position:"absolute", left:812, top:456, fontFamily:"Times New Roman, serif", color:"#fff", zIndex:10, whiteSpace:"nowrap", overflow:"visible" }}>

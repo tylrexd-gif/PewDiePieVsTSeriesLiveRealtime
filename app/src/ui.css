@@ -377,10 +377,20 @@
   .dash-def-channels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) calc(300 * var(--u)); gap: 8px; min-block-size: 0; }
   .dash-def-chan { display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; padding: calc(14 * var(--u)) calc(20 * var(--u)); }
   .dash-def-chan .dash-chan-head { inline-size: 100%; margin: 0; gap: calc(14 * var(--u)); }
-  .dash-def-chan .dash-chan-head > img { inline-size: calc(92 * var(--u)); block-size: calc(92 * var(--u)); }
-  .dash-def-chan .dash-chan-name { font-size: calc(38 * var(--u)); }
-  .dash-def-chan .dash-chan-crown { font-size: calc(30 * var(--u)); }
-  .dash-def-chan .dash-chan-spark { inline-size: calc(180 * var(--u)); }
+  .dash-def-chan .dash-chan-head > img { inline-size: calc(100 * var(--u)); block-size: calc(100 * var(--u)); }
+  .dash-def-chan .dash-chan-name { font-size: calc(42 * var(--u)); line-height: 1; }
+  /* Zero-height so the crown centres on the name without growing the row. */
+  .dash-def-chan .dash-chan-crown { font-size: calc(33 * var(--u)); line-height: 1; display: flex; align-items: center; block-size: 0; }
+  /* Style "spark" (DASH_DEF_STYLE): name's cap top lines up with the avatar's top; the 60-min
+     sparkline fills the rest of its height. */
+  .dash-def-spark .dash-chan-id { block-size: calc(118 * var(--u)); grid-template-rows: auto minmax(0, 1fr); gap: calc(8 * var(--u)); }
+  .dash-def-spark .dash-chan-name { text-box: trim-both cap alphabetic; }
+  .dash-def-spark .dash-chan-spark { inline-size: calc(240 * var(--u)); min-block-size: 0; --spark-h: 100%; }
+  /* Style "bg": name centred on the avatar; the 24h area chart fills the card behind everything. */
+  .dash-def-bg { position: relative; isolation: isolate; }
+  .dash-def-bg > :not(.dash-bg-spark) { position: relative; }
+  .dash-def-bg .dash-chan-name { text-box: trim-both cap alphabetic; }
+  .dash-bg-spark { position: absolute; inset: 0; z-index: -1; inline-size: 100%; block-size: 100%; overflow: visible; pointer-events: none; }
   .dash-def-chan .dash-count { font-size: calc(84 * var(--u)); inline-size: 100%; }
   .dash-def-chan .dash-chan-subs { margin: 0; font-size: calc(19 * var(--u)); }
   .dash-def-rates { display: grid; grid-template-columns: auto calc(100 * var(--u)); gap: calc(3 * var(--u)) calc(10 * var(--u)); margin-inline: auto 0; font-size: calc(16 * var(--u)); }
@@ -442,7 +452,12 @@
     border: 1px solid var(--ui-border);
   }
   .dash-card[data-expandable] { cursor: zoom-in; }
-  .dash-card-head { display: flex; align-items: center; gap: 4px; min-block-size: 28px; margin-inline: -8px; padding-inline: 10px 4px; margin-block-end: 4px; border-block-end: 1px solid var(--ui-border); }
+  .dash-card-head { display: flex; align-items: center; gap: 4px; min-block-size: 28px; margin-inline: -8px; padding-inline: 10px 4px; margin-block-end: 4px; }
+  /* Chart controls (modes, explore) show only while the card is hovered or focused. */
+  @media (hover: hover) {
+    .dash-card-head > :not(.dash-card-title) { transition: opacity 120ms; }
+    .dash-card:not(:hover, :focus-within) .dash-card-head > :not(.dash-card-title) { opacity: 0; pointer-events: none; }
+  }
   .dash-card-title { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
   .dash-card-tools { display: inline-flex; align-items: center; flex: none; gap: 1px; }
   .dash-card-sep { inline-size: 1px; block-size: 12px; margin: 0 3px; background: var(--ui-border-strong); }
@@ -451,7 +466,7 @@
   /* Narrow cards: only the options in use stay next to the title until hover / focus. */
   @container (max-width: 400px) {
     @media (hover: hover) {
-      .dash-card-head:not(:hover, :focus-within) :is(.ui-btn[aria-pressed="false"], .dash-card-sep) { display: none; }
+      .dash-card:not(:hover, :focus-within) .dash-card-head :is(.ui-btn[aria-pressed="false"], .dash-card-sep) { display: none; }
     }
     .dash-card-head .ui-btn { padding-inline: 4px; }
   }
