@@ -451,6 +451,14 @@
     background: var(--ui-surface);
     border: 1px solid var(--ui-border);
   }
+  /* Chart event markers (CHART_EVENTS): faint until the chart is hovered. */
+  .dash-evt-line { opacity: 0.18; transition: opacity 0.15s; }
+  .dash-card:hover .dash-evt-line { opacity: 0.6; }
+  .dash-evt:hover .dash-evt-line { opacity: 1; }
+  .dash-evt-hit { pointer-events: stroke; cursor: default; }
+  .dash-evt-label { opacity: 0; pointer-events: none; paint-order: stroke; stroke: #0f1117; stroke-width: 4px; stroke-linejoin: round; transition: opacity 0.12s; }
+  .dash-evt:hover .dash-evt-label { opacity: 1; }
+
   .dash-card[data-expandable] { cursor: zoom-in; }
   .dash-card-head { display: flex; align-items: center; gap: 4px; min-block-size: 28px; margin-inline: -8px; padding-inline: 10px 4px; margin-block-end: 4px; }
   /* Chart controls (modes, explore) show only while the card is hovered or focused. */

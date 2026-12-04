@@ -6001,11 +6001,49 @@ const SB_LIVE_VIDEOS = [
   { id: '_3gkW578EP4', ts: Date.UTC(2019, 2, 9, 16, 17, 22), capMs: (9 + 3) * 60 * 1000 },     // Mar 9 11:17:22 EST, 8m 40s
 ];
 const SB_LIVE_VIDEO_PRELOAD_MS = 30 * 1000;
+
+// Labelled events on the Dashboard charts: a faint yellow dotted line at ts (exact second),
+// full opacity with its label while the chart is hovered. Add { ts, label } rows here.
+const CHART_EVENTS = [
+  { ts: Date.UTC(2018, 11, 2, 20, 55, 27),  label: "Markiplier: Won't Shut Up Until You Sub" },
+  { ts: Date.UTC(2018, 11, 11, 20, 30, 52), label: 'TGFbro: Petrol Until You Sub' },
+  { ts: Date.UTC(2019, 1, 3, 16, 48, 57),   label: 'DramaAlert: Emergency Broadcast stream' },
+  { ts: Date.UTC(2019, 1, 3, 17, 7, 27),    label: 'PewDiePie: Fortnite stream' },
+  { ts: Date.UTC(2019, 1, 10, 16, 1, 29),   label: 'PewDiePie: Roblox stream #1' },
+  { ts: Date.UTC(2019, 1, 10, 16, 40, 7),   label: 'PewDiePie: Roblox stream #2' },
+  { ts: Date.UTC(2019, 1, 10, 16, 55, 8),   label: 'PewDiePie: Roblox stream #3' },
+  { ts: Date.UTC(2019, 1, 13, 16, 31, 58),  label: 'jacksepticeye: SUBSCRIBE TO PEWDIEPIE' },
+  { ts: Date.UTC(2019, 1, 17, 17, 10, 46),  label: 'PewDiePie: Minecraft Christian Servers stream' },
+  { ts: Date.UTC(2019, 1, 22, 17, 46, 23),  label: 'PewDiePie: Coolmath Games stream' },
+  { ts: Date.UTC(2019, 2, 9, 16, 17, 22),   label: "MaximilianMus' betrayal" },
+];
+const CHART_EVENT_COLOR = '#f5c542';
+// Event marker: faint dotted line (full on chart hover) with a wide invisible hit strip;
+// hovering the strip shows the label horizontally at the top, on whichever side has room.
+const _chartEventShape = (label, flip) => ({ x1, y1, y2, clipPath }) => (
+  <g className="dash-evt">
+    <line x1={x1} x2={x1} y1={y1} y2={y2} clipPath={clipPath} className="dash-evt-line"
+      stroke={CHART_EVENT_COLOR} strokeWidth={1} strokeDasharray="2 3"/>
+    <line x1={x1} x2={x1} y1={y1} y2={y2} clipPath={clipPath} className="dash-evt-hit" stroke="transparent" strokeWidth={12}/>
+    <text x={flip ? x1 - 6 : x1 + 6} y={Math.min(y1, y2) + 12} textAnchor={flip ? "end" : "start"}
+      className="dash-evt-label" fill={CHART_EVENT_COLOR} fontSize={11} fontWeight={600}
+      fontFamily="Inter,Roboto,system-ui,sans-serif">{label}</text>
+  </g>
+);
+// ReferenceLines for the events inside [t0, t1]; place inside a recharts chart. Labels past
+// the middle of the window sit left of the line so they stay inside the chart.
+const chartEventLines = (t0, t1) => CHART_EVENTS.filter(e => e.ts >= t0 && e.ts <= t1).map(e => (
+  <ReferenceLine key={"evt" + e.ts} x={e.ts} ifOverflow="hidden"
+    shape={_chartEventShape(e.label, (e.ts - t0) / Math.max(1, t1 - t0) > 0.5)}/>
+));
 // ?vzoom=N overrides the zoom (a cloud/OBS-style browser without a GPU may choke on a huge player);
 // ?vdebug (or Dev mode) shows the player's state/errors in the box.
 const _sbVidQ = new URLSearchParams(location.search);
 const SB_LIVE_VIDEO_ZOOM = Math.max(1, Number(_sbVidQ.get('vzoom')) || 40);
 const SB_LIVE_VIDEO_DEBUG = _sbVidQ.has('vdebug');
+// ?vtest (or ?vtest=<YouTube id>) plays a test video 15s after the page loads, in any mode,
+// with the debug readout on - for checking a browser (e.g. Upstream) without waiting for a schedule.
+const SB_LIVE_VIDEO_TEST = _sbVidQ.has('vtest') ? (_sbVidQ.get('vtest') || 'IpEQtpnGp_I') : null;
 const SB_LIVE_VIDEO_REVEAL_MS = 0;
 const SbLiveVideo = ({ video, t, left, top, width, height, debug }) => {
   const VTS = video.ts;
@@ -6016,7 +6054,17 @@ const SbLiveVideo = ({ video, t, left, top, width, height, debug }) => {
   const ctRef = useRef(null), seekAtRef = useRef(0);
   const endedRef = useRef(false), mutedFallbackRef = useRef(false), lastStRef = useRef(null);
   const mountedEarlyRef = useRef(t < VTS);
-  const [dbg, setDbg] = useState('loading');
+  // Debug readout. Before the player talks, it says how far loading got and for how long:
+  // 'YouTube page not loaded' = the iframe never loaded (network/blocked); 'page loaded, player
+  // silent' = YouTube served a page but no working player (bot check, blocked, too slow).
+  const [dbg, setDbg] = useState(null);
+  const loadPhaseRef = useRef({ phase: 'YouTube page not loaded', at: Date.now() });
+  const [, dbgTick] = useState(0);
+  useEffect(() => {
+    if (!debug) return;
+    const id = setInterval(() => dbgTick(x => x + 1), 1000);
+    return () => clearInterval(id);
+  }, [debug]);
   tRef.current = t;
   const post = (o) => ref.current?.contentWindow?.postMessage(JSON.stringify(o), '*');
   const cmd = (func, args = []) => post({ event: 'command', func, args });
@@ -6108,11 +6156,12 @@ const SbLiveVideo = ({ video, t, left, top, width, height, debug }) => {
   // The player only reports state after the 'listening' handshake, which it can miss if sent
   // before it's ready: repeat it until it answers (as YouTube's own iframe API does).
   const onLoad = () => {
+    loadPhaseRef.current = { phase: 'page loaded, player silent', at: Date.now() };
     noCaptions();
     const id = setInterval(() => { if (heardRef.current || !ref.current) clearInterval(id); else post({ event: 'listening', id: 1 }); }, 250);
     post({ event: 'listening', id: 1 });
   };
-  if (ended) return null;
+  if (ended) return debug ? <div style={{ position:"absolute", left, top, font:"bold 9px monospace", color:"#0f0", background:"rgba(0,0,0,.8)", padding:"0 3px", zIndex:9 }}>video ended (or hidden as ended)</div> : null;
   // YouTube's title/control overlays are fixed-size pixels, so in a box this small they cover
   // the video. Render the player SB_LIVE_VIDEO_ZOOM times larger and scale it down so they
   // shrink with it. The full 16:9 frame is shown (no crop), centred on the box: above the gap
@@ -6125,7 +6174,7 @@ const SbLiveVideo = ({ video, t, left, top, width, height, debug }) => {
         src={`https://www.youtube.com/embed/${video.id}?autoplay=1&mute=1&controls=0&disablekb=1&fs=0&cc_load_policy=0&iv_load_policy=3&rel=0&modestbranding=1&playsinline=1&enablejsapi=1&origin=${encodeURIComponent(location.origin)}`}
         allow="autoplay; encrypted-media" frameBorder="0"
         style={{ position:"absolute", left:0, top:0, width:vw * Z, height:vh * Z, transform:`scale(${1 / Z})`, transformOrigin:"0 0", border:0 }}/>
-      {debug && <div style={{ position:"absolute", left:2, top:2, font:"bold 9px monospace", color:"#0f0", background:"rgba(0,0,0,.8)", padding:"0 3px" }}>{dbg}</div>}
+      {debug && <div style={{ position:"absolute", left:2, top:2, font:"bold 9px monospace", color:"#0f0", background:"rgba(0,0,0,.8)", padding:"0 3px" }}>{dbg ?? `${loadPhaseRef.current.phase} ${Math.round((Date.now() - loadPhaseRef.current.at) / 1000)}s`}</div>}
     </div>
   );
 };
@@ -6228,6 +6277,7 @@ export default function SocialBladeLive() {
   // (and still apply in the other views).
   const desyncEff = view === "dashboard" ? 0 : desync;
   const [liveUrl, setLiveUrl] = useState(() => _urlHas('live'));
+  const _vTestRef = useRef(null);   // ?vtest video, scheduled once the data has loaded
   // Lowest flag: Live has its own value, on each time Live is entered; leaving Live returns to the saved one.
   const [sbNewsFeed, setSbNewsFeed] = useState(() => _ss.sbNewsFeed ?? true);
   useEffect(() => { _saveSS({ sbNewsFeed }); }, [sbNewsFeed]);
@@ -8495,6 +8545,7 @@ export default function SocialBladeLive() {
           <LineChart data={gdLive} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes(`gain${dashLayout}:${effectiveCi}:${dashGainPerMin}`, eDC)}
             <XAxis dataKey="t" type="number" domain={xDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
+            {chartEventLines(tMin, tAx)}
             {auditLines.map((a,i)=>{ const ch=appMode==='real'?a.channel:a[1]; const ts=appMode==='real'?a.ms:a[3]; const m=auditChans.find(mm=>mm.ch===ch); return <ReferenceLine key={"aud"+i} x={ts} stroke={m.color} strokeWidth={1} strokeDasharray="2 4" strokeOpacity={0.45} ifOverflow="hidden"/>; })}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={dom} allowDataOverflow/>
             {!isRTMode && <Tooltip content={<DashTooltip dc={eDC} {...dashAuditTip(gdLive, tMin)}/>}/>}
@@ -8544,6 +8595,7 @@ export default function SocialBladeLive() {
           <LineChart data={gd} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes(`gap${dashLayout}:${ci}`, eDC)}
             <XAxis dataKey="t" type="number" domain={xDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
+            {chartEventLines(tMin, tAx)}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={dom} allowDataOverflow/>
             {!isRTMode && <Tooltip content={<DashTooltip dc={eDC} {...dashAuditTip(gd, tMin, true)}/>}/>}
             <ReferenceLine y={0} stroke="#5a5f72" strokeWidth={1.5}/>
@@ -8894,6 +8946,7 @@ export default function SocialBladeLive() {
           <LineChart data={totalData} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes("total", eDC)}
             <XAxis dataKey="t" type="number" domain={totXDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
+            {chartEventLines(totTMin, curTime)}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={totDom} allowDataOverflow/>
             {!isRTMode && <Tooltip content={<DashTooltip fmtMode={cfg.totalFmt||"subs"} dc={eDC} {...dashAuditTip(cfg.totalData, totTMin)}/>}/>}
             {dashChanFilter!=='ts'  && <Line type="monotone" dataKey={cfg.totalLineA.key} stroke={cfg.totalLineA.color} strokeWidth={2} dot={false} name={cfg.totalLineA.name} isAnimationActive={false} style={{mixBlendMode:"screen"}}/>}
@@ -8909,6 +8962,7 @@ export default function SocialBladeLive() {
           <LineChart data={totalData} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes("totalGap", eDC)}
             <XAxis dataKey="t" type="number" domain={gapXDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
+            {chartEventLines(totTMin, curTime)}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={gapDom} allowDataOverflow/>
             {!isRTMode && <Tooltip content={<DashTooltip dc={eDC} {...dashAuditTip(cfg.totalData, totTMin, true)}/>}/>}
             <ReferenceLine y={0} stroke="#5a5f72" strokeWidth={1.5}/>
@@ -9308,9 +9362,20 @@ export default function SocialBladeLive() {
         })}
         {/* Started videos: only the latest plays (a newer one replaces an older one at its ts).
             Videos still before their ts are preloading hidden, alongside whatever is playing. */}
-        {(liveUrl || devMode) && SB_LIVE_VIDEOS.filter((v, i, a) => curTime >= v.ts - SB_LIVE_VIDEO_PRELOAD_MS && curTime < v.ts + v.capMs
+        {(() => { if (SB_LIVE_VIDEO_TEST && realDataReady && !_vTestRef.current) _vTestRef.current = { id: SB_LIVE_VIDEO_TEST, ts: curTime + 15000, capMs: 3 * 3600000 }; })()}
+        {(liveUrl || devMode || SB_LIVE_VIDEO_TEST) && (SB_LIVE_VIDEO_TEST ? (_vTestRef.current ? [_vTestRef.current] : []) : SB_LIVE_VIDEOS).filter((v, i, a) => curTime >= v.ts - SB_LIVE_VIDEO_PRELOAD_MS && curTime < v.ts + v.capMs
             && !a.some(w => w.ts > v.ts && w.ts <= curTime && curTime < w.ts + w.capMs)).map(v =>
-          <SbLiveVideo key={v.id} video={v} debug={devMode || SB_LIVE_VIDEO_DEBUG} t={curTime} left={_sbColL} top={377} width={_sbColR - _sbColL} height={80}/>)}
+          <SbLiveVideo key={v.id} video={v} debug={devMode || SB_LIVE_VIDEO_DEBUG || !!SB_LIVE_VIDEO_TEST} t={curTime} left={_sbColL} top={377} width={_sbColR - _sbColL} height={80}/>)}
+        {/* Debug: why a video is or isn't in the box - the app's own clock, Live flag and nearest video. */}
+        {(devMode || SB_LIVE_VIDEO_DEBUG || SB_LIVE_VIDEO_TEST) && (() => {
+          const et = (ms) => new Date(ms).toLocaleString('en-US', { timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false });
+          const cur = SB_LIVE_VIDEOS.find(v => curTime >= v.ts - SB_LIVE_VIDEO_PRELOAD_MS && curTime < v.ts + v.capMs);
+          const next = SB_LIVE_VIDEOS.find(v => v.ts - SB_LIVE_VIDEO_PRELOAD_MS > curTime);
+          const slot = cur ? `in slot ${cur.id} (${Math.round((curTime - cur.ts) / 1000)}s)` : next ? `next ${next.id} at ${et(next.ts)}` : 'no more videos';
+          return <div style={{ position:"absolute", left:_sbColL, top:377 + 80 + 12, font:"bold 9px monospace", color:"#0f0", background:"rgba(0,0,0,.8)", padding:"0 3px", zIndex:11, whiteSpace:"nowrap", pointerEvents:"none" }}>
+            app time {et(curTime)} ET · live {liveUrl ? 'on' : 'OFF'} · dev {devMode ? 'on' : 'off'} · {slot}
+          </div>;
+        })()}
 
         {/* = Sub Gap Text = */}
         <div style={{ position:"absolute", left:812, top:456, fontFamily:"Times New Roman, serif", color:"#fff", zIndex:10, whiteSpace:"nowrap", overflow:"visible" }}>
