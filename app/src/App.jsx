@@ -230,6 +230,7 @@ import twitterIcon from './assets/twitterIcon.png';
 import pollCheckmarkIcon from './assets/pollCheckmarkIcon.png';
 import discordIcon from './assets/discordIcon.png';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot, Label, Customized } from "recharts";
+import Highcharts from "highcharts";
 
 // Drop-in for recharts' ResponsiveContainer. Recharts applies a new size asynchronously,
 // so after a zoom/resize every chart is drawn one frame at its old size. Here the size
@@ -255,6 +256,101 @@ const ResponsiveContainer = ({ width = "100%", height = "100%", children }) => {
       <div style={{ position: "absolute", left: 0, top: 0 }}>
         {size && size.w > 0 && size.h > 0 && React.cloneElement(React.Children.only(children), { width: size.w, height: size.h })}
       </div>
+    </div>
+  );
+};
+
+// - SOCIALBLADE CHARTS: Highcharts 7.0.1, the build socialblade.com/youtube/realtime shipped -
+// Global options copied from SB's sb.js: Highcharts.setOptions({global:{useUTC:true},lang:{thousandsSep:','},credits:{enabled:false}})
+Highcharts.setOptions({ global: { useUTC: true }, lang: { thousandsSep: ',' }, credits: { enabled: false } });
+// Tick marks: Highcharts snaps them to whole pixels (crispLine) while labels sit at the exact
+// position, so on a sliding axis the mark lagged and then jumped. Draw it unsnapped instead.
+Highcharts.Tick.prototype.getMarkPath = function (x, y, tickLength, tickWidth, horiz) {
+  return ['M', x, y, 'L', x + (horiz ? 0 : -tickLength), y + (horiz ? tickLength : 0)];
+};
+const SB_HC_FONT ='"Lucida Grande", "Lucida Sans Unicode", Arial, Helvetica, sans-serif';
+// Per-chart options follow SB's #realtime-live-chart config: spline, no markers, datetime x
+// axis with tickPixelInterval 150, no title/legend, yAxis plotLine at 0 (1px #808080),
+// allowDecimals false. Tooltip/hover and animation are off (playback redraws every frame).
+// Props: width/height (from ResponsiveContainer), data [{t, [yKey]}], color, lineWidth,
+// margin [top,right,bottom,left] (fixed plot box, matches the old recharts layout),
+// xMin/xMax, and either yMin/yMax (exact bounds) or yNice + ySoft (Highcharts picks round
+// tick-aligned bounds over the data plus the live value ySoft).
+// xLabels / yLabels: null hides the axis; else {fontSize, color, line, tick, tickLength, grid}.
+// hcPlotW: draw the chart at the size SB's did (its plot this many px wide) and CSS-scale it into
+// the box, so Highcharts' own tick choice, label sizes and wrapping match the real chart. Then
+// xLabels/yLabels sizes and tick intervals are in SB's pixels; width/height/margin/lineWidth stay
+// in box pixels.
+const SbHighchart = ({ width, height, data, yKey = 'g', color, lineWidth = 2, margin = [0, 0, 0, 0],
+                       xMin, xMax, yMin, yMax, yNice = false, ySoft = null, xLabels = null, yLabels = null, hcPlotW = null }) => {
+  const elRef = useRef(null), chartRef = useRef(null), lastRef = useRef({});
+  const plotW = width - margin[1] - margin[3];
+  const k = hcPlotW && plotW > 0 ? plotW / hcPlotW : 1;   // box px per chart px
+  const cw = width / k, ch = height / k;
+  const styleKey = JSON.stringify([color, lineWidth, margin, xLabels, yLabels, yNice, yKey, _dispTz, k]);
+  useLayoutEffect(() => {
+    const lblStyle = (l) => ({ fontSize: l.fontSize + 'px', color: l.color, fontFamily: SB_HC_FONT });
+    chartRef.current = Highcharts.chart(elRef.current, {
+      chart: { type: 'spline', animation: false, backgroundColor: 'transparent', width: cw, height: ch, margin: margin.map(m => m / k),
+               spacing: [0, 0, 0, 0], reflow: false, style: { fontFamily: SB_HC_FONT } },
+      time: { getTimezoneOffset: (t) => -_getDisplayOffset(t) * 60 },
+      title: { text: '' }, legend: { enabled: false }, tooltip: { enabled: false }, exporting: { enabled: false },
+      plotOptions: { series: { lineWidth: lineWidth / k, marker: { enabled: false }, animation: false, enableMouseTracking: false,
+                               states: { hover: { enabled: false } } } },
+      xAxis: {
+        type: 'datetime', title: { text: '' }, tickPixelInterval: xLabels?.tickPixelInterval ?? 150, visible: !!xLabels,
+        minPadding: 0, maxPadding: 0, startOnTick: false, endOnTick: false,
+        ...(xLabels ? {
+          labels: { style: lblStyle(xLabels), autoRotation: false },
+          lineWidth: xLabels.line ? 1 : 0, lineColor: xLabels.line || undefined,
+          tickWidth: 1, tickColor: xLabels.tick, tickLength: xLabels.tickLength ?? 10,
+        } : {}),
+      },
+      yAxis: {
+        title: { text: '' }, allowDecimals: false, visible: !!yLabels,
+        plotLines: [{ value: 0, width: 1, color: '#808080' }],
+        minPadding: yNice ? 0.05 : 0, maxPadding: yNice ? 0.05 : 0, startOnTick: yNice, endOnTick: yNice,
+        ...(yLabels ? {
+          labels: { style: lblStyle(yLabels), formatter() { return Highcharts.numberFormat(this.value, -1); } },
+          gridLineColor: yLabels.grid, gridLineWidth: yLabels.grid ? 1 : 0,
+          ...(yLabels.tickPixelInterval ? { tickPixelInterval: yLabels.tickPixelInterval } : {}),
+        } : { gridLineWidth: 0 }),
+      },
+      series: [{ data: [], color }],
+    });
+    lastRef.current = {};
+    return () => { chartRef.current?.destroy(); chartRef.current = null; };
+  }, [styleKey]);
+  useLayoutEffect(() => {
+    const c = chartRef.current;
+    if (!c) return;
+    const last = lastRef.current;
+    let dirty = false;
+    if (last.w !== cw || last.h !== ch) { c.setSize(cw, ch, false); last.w = cw; last.h = ch; dirty = true; }
+    if (last.data !== data) {
+      const pts = new Array(data.length);
+      for (let i = 0; i < data.length; i++) pts[i] = [data[i].t, data[i][yKey] ?? null];
+      c.series[0].setData(pts, false, false, false);
+      last.data = data; dirty = true;
+    }
+    let lo = yMin, hi = yMax;
+    if (yNice) {
+      if (last.extData !== data) {
+        let a = Infinity, b = -Infinity;
+        for (const d of data) { const v = d[yKey]; if (v != null) { if (v < a) a = v; if (v > b) b = v; } }
+        last.extData = data; last.ext = [a, b];
+      }
+      [lo, hi] = last.ext;
+      if (ySoft != null) { lo = Math.min(lo, ySoft); hi = Math.max(hi, ySoft); }
+      if (!isFinite(lo)) { lo = undefined; hi = undefined; } else if (lo === hi) { lo -= 1; hi += 1; }
+    }
+    if (last.xMin !== xMin || last.xMax !== xMax) { c.xAxis[0].setExtremes(xMin, xMax, false, false); last.xMin = xMin; last.xMax = xMax; dirty = true; }
+    if (last.yMin !== lo || last.yMax !== hi) { c.yAxis[0].setExtremes(lo, hi, false, false); last.yMin = lo; last.yMax = hi; dirty = true; }
+    if (dirty) c.redraw(false);
+  });
+  return (
+    <div style={{ width, height, overflow: 'hidden' }}>
+      <div ref={elRef} style={{ width: cw, height: ch, transform: k !== 1 ? `scale(${k})` : undefined, transformOrigin: '0 0' }}/>
     </div>
   );
 };
@@ -1371,38 +1467,6 @@ const get6HourTicks = (tMin, tMax) => {
     d.setUTCHours(d.getUTCHours() + 6);
   }
   return ticks;
-};
-
-// SocialBlade's live chart axis: Highcharts datetime with tickPixelInterval 150. Same tick
-// choice as Highcharts 7, floored at 1s (its minTickInterval is the 1s point spacing).
-const SB_TICK_UNITS = [[1000, [1, 2, 5, 10, 15, 30]], [60000, [1, 2, 5, 10, 15, 30]], [3600000, [1, 2, 3, 4, 6, 8, 12]],
-  [DAY_MS, [1, 2]], [7 * DAY_MS, [1, 2]], [30 * DAY_MS, [1, 2, 3, 4, 6]]];
-const getSbTimeTicks = (tMin, tMax, plotW) => {
-  const want = Math.max(1000, (tMax - tMin) * 150 / plotW);
-  let unit, mults;
-  for (let i = 0; i < SB_TICK_UNITS.length; i++) {
-    [unit, mults] = SB_TICK_UNITS[i];
-    const next = SB_TICK_UNITS[i + 1];
-    if (!next || want <= (unit * mults[mults.length - 1] + next[0]) / 2) break;
-  }
-  let count = mults[mults.length - 1];
-  for (let i = 0; i < mults.length - 1; i++) {
-    if (want / unit <= (mults[i] + mults[i + 1]) / 2) { count = mults[i]; break; }
-  }
-  // Walk the displayed clock, so day ticks stay on local midnight across a DST change.
-  const step = count * unit, off = _getDisplayOffset(tMin) * 3600000;
-  const isMonth = unit === 30 * DAY_MS;
-  const anchor = unit === 7 * DAY_MS ? 4 * DAY_MS : 0;   // weeks start on Monday (epoch day 0 is a Thursday)
-  const start = new Date(tMin + off);
-  let month = start.getUTCMonth() - start.getUTCMonth() % count;
-  let loc = isMonth ? Date.UTC(start.getUTCFullYear(), month, 1) : Math.ceil((tMin + off - anchor) / step) * step + anchor;
-  const ticks = [];
-  while (loc <= tMax + off + HOUR_MS) {
-    const t = loc - _getDisplayOffset(loc - off) * 3600000;
-    if (t >= tMin && t <= tMax) ticks.push(t);
-    loc = isMonth ? Date.UTC(start.getUTCFullYear(), month += count, 1) : loc + step;
-  }
-  return ticks.length ? ticks : [tMin];   // an empty list would make recharts invent its own ticks
 };
 
 const get15MinTicks = (tMin, tMax) => {
@@ -4444,26 +4508,6 @@ const roundDomain = (dom) => {
   return [Math.floor(lo / step) * step, Math.ceil(hi / step) * step];
 };
 
-// Round Y-axis for the historical gap charts: scan the data's gap (plus the live
-// tip), pick a 1/2/5 x 10^n step for ~5 ticks, snap the domain to multiples of it.
-// Returns {domain, ticks} for recharts (pass BOTH so recharts uses the round
-// step instead of its own 0.05-granular one). Falls back to auto on no data.
-const roundGapAxis = (data, curG) => {
-  let lo = Infinity, hi = -Infinity;
-  for (const d of data) { if (d.g != null) { if (d.g < lo) lo = d.g; if (d.g > hi) hi = d.g; } }
-  if (curG != null) { if (curG < lo) lo = curG; if (curG > hi) hi = curG; }
-  if (!isFinite(lo)) return { domain: ['auto', 'auto'], ticks: undefined };
-  if (lo === hi) { lo -= 1; hi += 1; }
-  const rawStep = (hi - lo) / 5;   // ~5-6 ticks
-  const mag = Math.pow(10, Math.floor(Math.log10(rawStep)));
-  const norm = rawStep / mag;
-  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
-  const dlo = Math.floor(lo / step) * step;
-  const dhi = Math.ceil(hi / step) * step;
-  const ticks = [];
-  for (let v = dlo; v <= dhi + step * 0.5; v += step) ticks.push(Math.round(v));
-  return { domain: [dlo, dhi], ticks };
-};
 
 // LAYOUT: Dashboard card helper - see LAYOUTS.md
 // rt (RT playback): roll the value with the dashboard's CasinoCounter (duration = roll ms).
@@ -6802,9 +6846,6 @@ export default function SocialBladeLive() {
   const _domExtraCP = _rdCurRef ?? curPoint;
 
   const domGap1d  = useMemo(() => getRange(gap1dData,  ["g"], tMinGap1d, gapTime, _domExtraCP), [gap1dData,  tMinGap1d, gapTime, _domExtraCP]);
-  const ticksHist = useMemo(() => getSbTimeTicks(tMinHist, gapTime, 497), [tMinHist, gapTime, dispTz]);
-  // Round Y-axis for the historical gap chart (V1 + V2 PDP/TS share this data).
-  const histGapAxis = roundGapAxis(histGapData, _domExtraCP?.g);
 
   // Compact mode domains/ticks
   // Domain-extra reference: the current display value at each channel's display
@@ -6855,8 +6896,6 @@ export default function SocialBladeLive() {
     [_musicOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
   const musicTsHistGapData = useMemo(() => _musicGapRange('ts', _histTStart, _histKey * _histQuantum, _histStep, false),
     [_musicOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
-  const ticksPdp1h = useMemo(() => getSbTimeTicks(tMinPdp1h, pdpTime, 521), [tMinPdp1h, pdpTime, dispTz]);
-  const ticksTs1h  = useMemo(() => getSbTimeTicks(tMinTs1h, tsTime, 541),  [tMinTs1h, tsTime, dispTz]);
   const ticksGap1h = useMemo(() => get15MinTicks(tMinGap1h, gapTime), [tMinGap1h, gapTime]);
 
   // effectiveMult: mult scaled by dyn speed. Declared as `let` so it can be
@@ -6930,9 +6969,6 @@ export default function SocialBladeLive() {
   const v2HistGapData = useMemo(() => _v2GapFlip ? _negG(histGapData) : histGapData, [_v2GapFlip, histGapData]);
   const v2DomGap1h = _v2GapFlip ? _negDom(sDomGap1h) : sDomGap1h;
   const v2DomGap1d = _v2GapFlip ? _negDom(sDomGap1d) : sDomGap1d;
-  const v2HistGapAxis = _v2GapFlip
-    ? roundGapAxis(v2HistGapData, _domExtraCP?.g != null ? -_domExtraCP.g : null)
-    : histGapAxis;
   // SB V2 top gap in 100M: TS - Music (T-Series is on top there), the Music/TS series negated.
   const m100TopGap1hData = useMemo(() => DATA_100M ? _negG(musicTsGap1hData) : [], [musicTsGap1hData]);
   const m100TopGap1dData = useMemo(() => DATA_100M ? _negG(musicTsGap1dData) : [], [musicTsGap1dData]);
@@ -7589,18 +7625,6 @@ export default function SocialBladeLive() {
     return () => window.removeEventListener("resize", handleResize);
   }, [menuOpen, barHidden, ctrlBarH]);
 
-  // Chart tick formatters — all display in Eastern Time (same as Raleigh clock)
-  const fmtSbTick = (ts) => {
-    const d = new Date(ts + _getDisplayOffset(ts) * 3600000);
-    const h = d.getUTCHours(), m = d.getUTCMinutes(), s = d.getUTCSeconds();
-    // Highcharts labels a tick by the largest unit it lands on: year, month, day, minute, else second.
-    if (h === 0 && m === 0 && s === 0) {
-      const mon = d.toLocaleDateString("en-US",{timeZone:"UTC",month:"short"});
-      return d.getUTCDate()+". "+mon;
-    }
-    const hm = String(h).padStart(2,"0") + ":" + String(m).padStart(2,"0");
-    return s ? hm + ":" + String(s).padStart(2,"0") : hm;
-  };
 
   // - Dashboard data -
   // Dashboard scoreboard scale when charts are off
@@ -9286,22 +9310,18 @@ export default function SocialBladeLive() {
         {/* = PDP Sub Chart = */}
         <div style={{ position:"absolute", left:0, top:252, width:541, height:231, overflow:"hidden", background:`linear-gradient(to bottom, ${SB_CHART_BG} calc(100% - 80px), ${SB_AXIS_BG} calc(100% - 80px))` }}>
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={pdp1hData} margin={{top:5,right:10,bottom:20,left:10}}>
-              <XAxis dataKey="t" type="number" domain={sXPdp1h} allowDataOverflow ticks={ticksPdp1h} tickFormatter={fmtSbTick} stroke={sbDark?"#666":"#aaa"} tick={{fontSize:12,fontFamily:"Lucida Sans Unicode",fill:sbDark?"#999":"#555"}} axisLine={{stroke:sbDark?"#555":"#aaa"}} tickLine={{stroke:sbDark?"#666":"#aaa",strokeWidth:1}}/>
-              <YAxis hide domain={[sDomPdp1h[0]-(sDomPdp1h[1]-sDomPdp1h[0])*0.22, sDomPdp1h[1]]} allowDataOverflow/>
-              <Line type="monotone" dataKey="pt" stroke={salmon} dot={false} strokeWidth={3} isAnimationActive={false}/>
-            </LineChart>
+            <SbHighchart data={pdp1hData} yKey="pt" color={salmon} lineWidth={3} margin={[5,10,50,10]}
+              xMin={sXPdp1h[0]} xMax={sXPdp1h[1]} yMin={sDomPdp1h[0]-(sDomPdp1h[1]-sDomPdp1h[0])*0.22} yMax={sDomPdp1h[1]}
+              xLabels={{fontSize:12, color:sbDark?"#999":"#555", line:sbDark?"#555":"#aaa", tick:sbDark?"#666":"#aaa", tickLength:6}}/>
           </ResponsiveContainer>
         </div>
 
         {/* = TS Sub Chart = */}
         <div style={{ position:"absolute", left:_sbColR, top:256, width:561, height:231, overflow:"hidden", background:`linear-gradient(to bottom, ${SB_CHART_BG} calc(100% - 80px), ${SB_AXIS_BG} calc(100% - 80px))` }}>
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={ts1hData} margin={{top:5,right:10,bottom:20,left:10}}>
-              <XAxis dataKey="t" type="number" domain={sXTs1h} allowDataOverflow ticks={ticksTs1h} tickFormatter={fmtSbTick} stroke={sbDark?"#666":"#aaa"} tick={{fontSize:12,fontFamily:"Lucida Sans Unicode",fill:sbDark?"#999":"#555"}} axisLine={{stroke:sbDark?"#555":"#aaa"}} tickLine={{stroke:sbDark?"#666":"#aaa",strokeWidth:1}}/>
-              <YAxis hide domain={[sDomTs1h[0]-(sDomTs1h[1]-sDomTs1h[0])*0.22, sDomTs1h[1]]} allowDataOverflow/>
-              <Line type="monotone" dataKey="tt" stroke={salmon} dot={false} strokeWidth={3} isAnimationActive={false}/>
-            </LineChart>
+            <SbHighchart data={ts1hData} yKey="tt" color={salmon} lineWidth={3} margin={[5,10,50,10]}
+              xMin={sXTs1h[0]} xMax={sXTs1h[1]} yMin={sDomTs1h[0]-(sDomTs1h[1]-sDomTs1h[0])*0.22} yMax={sDomTs1h[1]}
+              xLabels={{fontSize:12, color:sbDark?"#999":"#555", line:sbDark?"#555":"#aaa", tick:sbDark?"#666":"#aaa", tickLength:6}}/>
           </ResponsiveContainer>
         </div>
 
@@ -9316,11 +9336,8 @@ export default function SocialBladeLive() {
         {/* = Upper Sub Gap = */}
         <div style={{ position:"absolute", left:546, top:155, width:172, height:106 }}>
           <ResponsiveContainer width="100%" height={90}>
-            <LineChart data={gap1dData} margin={{top:2,right:2,bottom:2,left:2}}>
-              <XAxis dataKey="t" type="number" domain={[tMinGap1d, gapTime]} allowDataOverflow hide/>
-              <YAxis hide domain={sDomGap1d} allowDataOverflow/>
-              <Line type="monotone" dataKey="g" stroke="#daeeff" dot={false} strokeWidth={1.3} isAnimationActive={false}/>
-            </LineChart>
+            <SbHighchart data={gap1dData} color="#daeeff" lineWidth={1.3} margin={[2,2,2,2]}
+              xMin={tMinGap1d} xMax={gapTime} yMin={sDomGap1d[0]} yMax={sDomGap1d[1]}/>
           </ResponsiveContainer>
           <div style={{ textAlign:"center", fontFamily:"Arial, sans-serif", fontSize:12, color:"#fff", marginTop:-5, position:"relative", left:3 }}>1 Day Sub Gap</div>
         </div>
@@ -9328,11 +9345,8 @@ export default function SocialBladeLive() {
         {/* = Lower Sub Gap = */}
         <div style={{ position:"absolute", left:546, top:262, width:172, height:106 }}>
           <ResponsiveContainer width="100%" height={90}>
-            <LineChart data={gap1hData} margin={{top:2,right:2,bottom:2,left:2}}>
-              <XAxis dataKey="t" type="number" domain={[tMinGap1h, gapTime]} allowDataOverflow hide/>
-              <YAxis hide domain={sDomGap1h} allowDataOverflow/>
-              <Line type="monotone" dataKey="g" stroke="#daeeff" dot={false} strokeWidth={1.3} isAnimationActive={false}/>
-            </LineChart>
+            <SbHighchart data={gap1hData} color="#daeeff" lineWidth={1.3} margin={[2,2,2,2]}
+              xMin={tMinGap1h} xMax={gapTime} yMin={sDomGap1h[0]} yMax={sDomGap1h[1]}/>
           </ResponsiveContainer>
           <div style={{ textAlign:"center", fontFamily:"Arial, sans-serif", fontSize:13, color:"#fff", marginTop:-2, position:"relative", left:6 }}>1hr Sub Gap</div>
         </div>
@@ -9378,7 +9392,7 @@ export default function SocialBladeLive() {
         })()}
 
         {/* = Sub Gap Text = */}
-        <div style={{ position:"absolute", left:812, top:456, fontFamily:"Times New Roman, serif", color:"#fff", zIndex:10, whiteSpace:"nowrap", overflow:"visible" }}>
+        <div style={{ position:"absolute", left:812, top:456, fontFamily:"Times New Roman, serif", color:"#fff", zIndex:11, whiteSpace:"nowrap", overflow:"visible" }}>
           <span ref={gapLabelRef} style={{ background:SB_BOTTOM_BG, color:sbDark?"#fff":"#000", lineHeight:1, fontSize:36, display:"inline-block", transformOrigin:"left center", transform:`scaleX(${gapLabelScale})` }}>{gapLabel}</span>
         </div>
 
@@ -9390,12 +9404,11 @@ export default function SocialBladeLive() {
         {/* = Historical Gap Chart = */}
         <div style={{ position:"absolute", left:698, top:501, width:572, height:241, overflow:"hidden", zIndex:10 }}>
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={histGapData} margin={{top:5,right:15,bottom:20,left:60}}>
-              <CartesianGrid vertical={false} stroke={sbDark?"#D0D0D0":"#ddd"}/>
-              <XAxis dataKey="t" type="number" domain={[tMinHist, gapTime]} allowDataOverflow ticks={ticksHist} tickFormatter={fmtSbTick} stroke={sbDark?"#D0D0D0":"#ddd"} tick={{fontSize:10,fontFamily:"Lucida Sans Unicode",fill:sbDark?lightGray:"#777"}} axisLine={false} tickLine={{stroke:sbDark?"#D0D0D0":"#ddd",strokeWidth:1}} tickSize={6}/>
-              <YAxis tick={{fontSize:10,fontFamily:"Lucida Sans Unicode",fill:sbDark?lightGray:"#777"}} axisLine={false} tickLine={false} tickFormatter={v=>v===0?"0":v.toLocaleString()} domain={histGapAxis.domain} ticks={histGapAxis.ticks} allowDataOverflow/>
-              <Line type="monotone" dataKey="g" stroke={gapBlue} dot={false} strokeWidth={2} isAnimationActive={false}/>
-            </LineChart>
+            <SbHighchart data={histGapData} color={gapBlue} lineWidth={2} margin={[5,15,50,120]}
+              xMin={tMinHist} xMax={gapTime} yNice ySoft={_domExtraCP?.g ?? null}
+              hcPlotW={507}
+              xLabels={{fontSize:11, color:sbDark?lightGray:"#777", tick:sbDark?"#D0D0D0":"#ddd", tickLength:7, tickPixelInterval:100}}
+              yLabels={{fontSize:11, color:sbDark?lightGray:"#777", grid:sbDark?"#D0D0D0":"#ddd", tickPixelInterval:58}}/>
           </ResponsiveContainer>
         </div>
 
@@ -9607,11 +9620,8 @@ export default function SocialBladeLive() {
                 {blk.data1h != null && (
                   <div style={{ position:"absolute", left:blk.badgeLeft + V2.chartOffX, top:blk.badgeTop + V2.chartOffY, width:V2.chartW, height:V2.chartH, zIndex:2 }}>
                     <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={blk.data1h} margin={{top:1,right:1,bottom:1,left:1}}>
-                        <XAxis dataKey="t" type="number" domain={blk.xDom} allowDataOverflow hide/>
-                        <YAxis hide domain={blk.domY} allowDataOverflow/>
-                        <Line type="monotone" dataKey={blk.dataKey} stroke={salmon} dot={false} strokeWidth={1} isAnimationActive={false}/>
-                      </LineChart>
+                      <SbHighchart data={blk.data1h} yKey={blk.dataKey} color={salmon} lineWidth={1} margin={[1,1,1,1]}
+                        xMin={blk.xDom[0]} xMax={blk.xDom[1]} yMin={blk.domY[0]} yMax={blk.domY[1]}/>
                     </ResponsiveContainer>
                   </div>
                 )}
@@ -9628,7 +9638,6 @@ export default function SocialBladeLive() {
               ? (displayMusic != null && displayTt != null ? displayMusic - displayTt : null)
               : (displayMusic != null && displayPt != null ? displayMusic - displayPt : null);
             const topCurGap   = DATA_100M && _musicCurGap != null ? -_musicCurGap : _musicCurGap;
-            const topAxis     = roundGapAxis(topHistData, topCurGap);
             const topLabel    = DATA_100M ? "TS/Music Sub Gap" : showTsOverMode ? "Music/TS Sub Gap" : "Music/PDP Sub Gap";
             const topVsLabel  = DATA_100M ? "T-Series" : "Music";
             const dom1h = DATA_100M ? _negDom(sDomMusicGap1h) : sDomMusicGap1h;   // rounded + eased, like the PDP/TS gap charts
@@ -9638,20 +9647,14 @@ export default function SocialBladeLive() {
               <div style={{ position:"absolute", left:784, top:20, fontFamily:"Roboto, sans-serif", fontWeight:400, fontSize:15, color:"#fff" }}>1 Day Sub Gap</div>
               <div style={{ position:"absolute", left:571, top:44, width:175, height:75 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={top1hData} margin={{top:1,right:1,bottom:1,left:1}}>
-                    <XAxis dataKey="t" type="number" domain={[tMinGap1h, gapTime]} allowDataOverflow hide/>
-                    <YAxis hide domain={dom1h} allowDataOverflow/>
-                    <Line type="monotone" dataKey="g" stroke="#daeeff" dot={false} strokeWidth={1.3} isAnimationActive={false}/>
-                  </LineChart>
+                  <SbHighchart data={top1hData} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
+              xMin={tMinGap1h} xMax={gapTime} yMin={dom1h[0]} yMax={dom1h[1]}/>
                 </ResponsiveContainer>
               </div>
               <div style={{ position:"absolute", left:752, top:44, width:175, height:75 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={top1dData} margin={{top:1,right:1,bottom:1,left:1}}>
-                    <XAxis dataKey="t" type="number" domain={[tMinGap1d, gapTime]} allowDataOverflow hide/>
-                    <YAxis hide domain={dom1d} allowDataOverflow/>
-                    <Line type="monotone" dataKey="g" stroke="#daeeff" dot={false} strokeWidth={1.3} isAnimationActive={false}/>
-                  </LineChart>
+                  <SbHighchart data={top1dData} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
+              xMin={tMinGap1d} xMax={gapTime} yMin={dom1d[0]} yMax={dom1d[1]}/>
                 </ResponsiveContainer>
               </div>
               <div style={{ position:"absolute", left:546, top:127, fontFamily:"Roboto, sans-serif", fontWeight:500, fontSize:20, color:"#fff" }}>
@@ -9659,12 +9662,11 @@ export default function SocialBladeLive() {
               </div>
               <div style={{ position:"absolute", left:473, top:172, width:469, height:225, overflow:"hidden" }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={topHistData} margin={{top:0,right:10,bottom:20,left:55}}>
-                    <CartesianGrid vertical={false} stroke="#D0D0D0"/>
-                    <XAxis dataKey="t" type="number" domain={[tMinHist, gapTime]} allowDataOverflow ticks={ticksHist} tickFormatter={fmtSbTick} stroke="#D0D0D0" tick={{fontSize:7,fontFamily:"Lucida Sans Unicode",fill:lightGray}} axisLine={false} tickLine={{stroke:"#D0D0D0",strokeWidth:1}} tickSize={5}/>
-                    <YAxis tick={{fontSize:7,fontFamily:"Lucida Sans Unicode",fill:lightGray}} axisLine={false} tickLine={false} tickFormatter={v=>v===0?"0":v.toLocaleString()} domain={topAxis.domain} ticks={topAxis.ticks} allowDataOverflow/>
-                    <Line type="monotone" dataKey="g" stroke={gapBlue} dot={false} strokeWidth={2} isAnimationActive={false}/>
-                  </LineChart>
+                  <SbHighchart data={topHistData} color={gapBlue} lineWidth={2} margin={[0,10,50,115]}
+                    xMin={tMinHist} xMax={gapTime} yNice ySoft={topCurGap}
+                    hcPlotW={507}
+                    xLabels={{fontSize:11, color:lightGray, tick:"#D0D0D0", tickLength:7, tickPixelInterval:100}}
+                    yLabels={{fontSize:11, color:lightGray, grid:"#D0D0D0", tickPixelInterval:72}}/>
                 </ResponsiveContainer>
               </div>
             </>);
@@ -9679,20 +9681,14 @@ export default function SocialBladeLive() {
           <div style={{ position:"absolute", left:764, top:381, fontFamily:"Roboto, sans-serif", fontWeight:400, fontSize:13, color:"#fff" }}>1 Day Sub Gap</div>
           <div style={{ position:"absolute", left:570, top:403, width:175, height:75 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={v2Gap1hData} margin={{top:1,right:1,bottom:1,left:1}}>
-                <XAxis dataKey="t" type="number" domain={[tMinGap1h, gapTime]} allowDataOverflow hide/>
-                <YAxis hide domain={v2DomGap1h} allowDataOverflow/>
-                <Line type="monotone" dataKey="g" stroke="#daeeff" dot={false} strokeWidth={1.3} isAnimationActive={false}/>
-              </LineChart>
+              <SbHighchart data={v2Gap1hData} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
+              xMin={tMinGap1h} xMax={gapTime} yMin={v2DomGap1h[0]} yMax={v2DomGap1h[1]}/>
             </ResponsiveContainer>
           </div>
           <div style={{ position:"absolute", left:756, top:403, width:175, height:75 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={v2Gap1dData} margin={{top:1,right:1,bottom:1,left:1}}>
-                <XAxis dataKey="t" type="number" domain={[tMinGap1d, gapTime]} allowDataOverflow hide/>
-                <YAxis hide domain={v2DomGap1d} allowDataOverflow/>
-                <Line type="monotone" dataKey="g" stroke="#daeeff" dot={false} strokeWidth={1.3} isAnimationActive={false}/>
-              </LineChart>
+              <SbHighchart data={v2Gap1dData} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
+              xMin={tMinGap1d} xMax={gapTime} yMin={v2DomGap1d[0]} yMax={v2DomGap1d[1]}/>
             </ResponsiveContainer>
           </div>
           <div style={{ position:"absolute", left:550, top:483, fontFamily:"Roboto, sans-serif", fontWeight:500, fontSize:21, color:"#fff" }}>{_v2GapFlip
@@ -9700,12 +9696,11 @@ export default function SocialBladeLive() {
             : <>PDP/TS Sub Gap: {gapLabel.replace(/^Sub Gap: /,"")}</>}</div>
           <div style={{ position:"absolute", left:476, top:516, width:469, height:234, overflow:"hidden" }}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={v2HistGapData} margin={{top:0,right:10,bottom:20,left:55}}>
-                <CartesianGrid vertical={false} stroke="#D0D0D0"/>
-                <XAxis dataKey="t" type="number" domain={[tMinHist, gapTime]} allowDataOverflow ticks={ticksHist} tickFormatter={fmtSbTick} stroke="#D0D0D0" tick={{fontSize:7,fontFamily:"Lucida Sans Unicode",fill:lightGray}} axisLine={false} tickLine={{stroke:"#D0D0D0",strokeWidth:1}} tickSize={5}/>
-                <YAxis tick={{fontSize:7,fontFamily:"Lucida Sans Unicode",fill:lightGray}} axisLine={false} tickLine={false} tickFormatter={v=>v===0?"0":v.toLocaleString()} domain={v2HistGapAxis.domain} ticks={v2HistGapAxis.ticks} allowDataOverflow/>
-                <Line type="monotone" dataKey="g" stroke={gapBlue} dot={false} strokeWidth={2} isAnimationActive={false}/>
-              </LineChart>
+              <SbHighchart data={v2HistGapData} color={gapBlue} lineWidth={2} margin={[0,10,50,115]}
+                xMin={tMinHist} xMax={gapTime} yNice ySoft={_domExtraCP?.g != null ? (_v2GapFlip ? -_domExtraCP.g : _domExtraCP.g) : null}
+                hcPlotW={507}
+                xLabels={{fontSize:11, color:lightGray, tick:"#D0D0D0", tickLength:7, tickPixelInterval:100}}
+                yLabels={{fontSize:11, color:lightGray, grid:"#D0D0D0", tickPixelInterval:72}}/>
             </ResponsiveContainer>
           </div>
 
