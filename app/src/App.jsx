@@ -7545,9 +7545,11 @@ export default function SocialBladeLive() {
     if (remaining <= 0) return null;
     return new Date(tableTime + (remaining/daily)*86400000);
   };
-  const eta100M = (subs, daily) => {
-    if (subs==null || daily==null || daily<=0 || subs>=100000000) return null;
-    return new Date(tableTime + ((100000000-subs)/daily)*86400000);
+  // Next round milestone (80M, 90M, 100M, ...)
+  const nextRoundMs = (v) => v!=null ? (Math.floor(v/1e7)+1)*1e7 : null;
+  const etaRound = (subs, daily) => {
+    if (subs==null || daily==null || daily<=0) return null;
+    return new Date(tableTime + ((nextRoundMs(subs)-subs)/daily)*86400000);
   };
   const fmtEta = (d) => {
     if (!d) return "\u2014";
@@ -7573,8 +7575,11 @@ export default function SocialBladeLive() {
   const tsNextMs = nextMs(tableDisplayTt);
   const pdpMsEta = etaDate(tableDisplayPt, predRatePdp);
   const tsMsEta = etaDate(tableDisplayTt, predRateTs);
-  const pdp100Eta = eta100M(tableDisplayPt, predRatePdp);
-  const ts100Eta = eta100M(tableDisplayTt, predRateTs);
+  // Blank when the next 1M milestone is the round one (the row below already shows it).
+  const roundMsText = (name, subs, daily) => {
+    const ms = nextRoundMs(subs);
+    return ms==null || ms===nextMs(subs) ? "" : `${name} to ${ms/1e6}M by: ${fmtEta(etaRound(subs, daily))}`;
+  };
 
   // In Real Data mode, null with a lookback that starts before binary coverage = TBD.
   const fmtSpm = (v, lbH) => {
@@ -9466,8 +9471,8 @@ export default function SocialBladeLive() {
                 </>);
               })() : (
               <tr>
-                <td colSpan={6} style={{...cellStyle(undefined,21,"left",sbDark),fontSize:15}}>{tableDisplayPt!=null&&tableDisplayPt<99000000?`PewDiePie to 100M by: ${fmtEta(pdp100Eta)}`:""}</td>
-                <td colSpan={6} style={{...cellStyle(undefined,21,"left",sbDark),fontSize:15}}>{tableDisplayTt!=null&&tableDisplayTt<99000000?`T-Series to 100M by: ${fmtEta(ts100Eta)}`:""}</td>
+                <td colSpan={6} style={{...cellStyle(undefined,21,"left",sbDark),fontSize:15}}>{roundMsText("PewDiePie", tableDisplayPt, predRatePdp)}</td>
+                <td colSpan={6} style={{...cellStyle(undefined,21,"left",sbDark),fontSize:15}}>{roundMsText("T-Series", tableDisplayTt, predRateTs)}</td>
               </tr>
               )}
               <tr>
