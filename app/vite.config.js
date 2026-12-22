@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
-  base: './',
+  base: '/',   // absolute: the app is served under nested URLs (/live/superbowl), where ./assets would 404
   build: {
     emptyOutDir: false,
   },
