@@ -9668,7 +9668,7 @@ export default function SocialBladeLive() {
         </div>
 
         {/* = Pass stats, Lowest and Today: one block growing upward from above the T-Series chart's axis = */}
-        <div style={{ position:"absolute", right:18, bottom:283, fontFamily:"Arial, sans-serif", fontSize:13.5, lineHeight:"17px", color:"#e00000", textAlign:"right", whiteSpace:"nowrap", zIndex:11, pointerEvents:"none" }}>
+        <div style={{ position:"absolute", right:18, bottom:287, fontFamily:"Arial, sans-serif", fontSize:13.5, lineHeight:"17px", color:"#e00000", textAlign:"right", whiteSpace:"nowrap", zIndex:11, pointerEvents:"none" }}>
           {[...sbPassStatsLines, ...lowestGapLines].map(l => <div key={l.split(":")[0]}>{l}</div>)}
         </div>
 
