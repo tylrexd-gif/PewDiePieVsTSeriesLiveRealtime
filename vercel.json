@@ -10,7 +10,7 @@
   ],
   "functions": {
     "api/bundle.js": {
-      "includeFiles": "app/dist/data/{*.tsv,*.csv,*.json,scenario-*.pvd.gz}"
+      "includeFiles": "app/dist/data/{*.tsv,*.csv,*.json,scenario-*.pvd.gz,real-pdp-ts.pvd.gz}"
     }
   }
 }

@@ -63,16 +63,18 @@ function parseM100History(text) {
   }).filter(r => r && r[0] >= Date.UTC(2019, 6, 18));
 }
 
-// Start time of a packed PVD1 file (its header's startMs: US Eastern labelled as UTC), from the first gzip block
-// only; null if unreadable.
-function pvdStart(file) {
+// First and last sample time of a packed PVD1 file (header startMs + (n-1) * stepMs: US Eastern labelled as UTC),
+// from the first gzip block only; nulls if unreadable.
+function pvdRange(file) {
   try {
     const fd = fs.openSync(file, 'r'), head = Buffer.alloc(65536);
     const got = fs.readSync(fd, head, 0, head.length, 0);
     fs.closeSync(fd);
     const raw = zlib.gunzipSync(head.subarray(0, got), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
-    return raw.length >= 12 && raw.toString('latin1', 0, 4) === 'PVD1' ? Number(raw.readBigInt64LE(4)) : null;
-  } catch (e) { return null; }
+    if (raw.length < 20 || raw.toString('latin1', 0, 4) !== 'PVD1') return { start: null, end: null };
+    const start = Number(raw.readBigInt64LE(4));
+    return { start, end: start + (raw.readInt32LE(16) - 1) * raw.readInt32LE(12) };
+  } catch (e) { return { start: null, end: null }; }
 }
 
 function altDatasets() {
@@ -85,7 +87,7 @@ function altDatasets() {
     const id = m[1], audits = id ? `scenario-${id}-pdp-ts-audits.csv` : 'scenario-pdp-ts-audits.csv';
     let a = [];
     try { a = parseAltAudits(read(audits)); } catch (e) { a = []; }
-    out.push({ id, file: f, audits: a, start: pvdStart(path.join(DATA_DIR, f)) });
+    out.push({ id, file: f, audits: a, ...pvdRange(path.join(DATA_DIR, f)) });
   }
   return out.sort((x, y) => (x.id === '') - (y.id === '') || x.id.localeCompare(y.id));
 }
@@ -111,6 +113,8 @@ function buildDataBundle() {
       try { return parseAltAudits(read('real-pdp-ts-audits.csv')); }
       catch (e) { return []; }
     })(),
+    // Real-data extension's sample range: the real timeline ends where this file ends.
+    EXT_RANGE: pvdRange(path.join(DATA_DIR, 'real-pdp-ts.pvd.gz')),
     // Alt Scenario datasets (used only when the AltScen flag is on): [{ id, file, audits }] per packed Scenario
     // export, scenario-<id>-pdp-ts.pvd.gz with scenario-<id>-pdp-ts-audits.csv; id '' is the unnamed older export.
     ALT_DATASETS: altDatasets(),

@@ -70,10 +70,11 @@ const _etToUtc = (ms) => {
   return ms + (edt ? 4 : 5) * 3600000;
 };
 // Real-data extension (real-pdp-ts.bin + real-pdp-ts-audits.csv): continues the real data
-// from its end (May 1 00:00 EDT) through Jun 30 23:00 EDT. Same NPT1 export format and
+// from its end (May 1 00:00 EDT) to the file's last sample (header, via the data bundle's EXT_RANGE),
+// at most Jun 30 23:00 EDT. Same NPT1 export format and
 // Eastern-labelled-as-UTC clock as the Scenario export. Used whenever AltScen is off.
 const EXT_START_MS = Date.UTC(2019, 4, 1, 4, 0, 0);    // May 1 00:00 EDT (= end of the real binary)
-const EXT_END_MS   = ALT_END_MS;                       // Jun 30 23:00 EDT
+const EXT_END_MS   = window.__DATA.EXT_RANGE?.end != null ? Math.min(ALT_END_MS, _etToUtc(window.__DATA.EXT_RANGE.end)) : ALT_END_MS;
 const EXT_FILE     = 'real-pdp-ts.pvd.gz';
 const M100_FILE     = 'PVTS_8_18_to_8_30.pvd.gz';
 const M100_START_MS = Date.UTC(2019, 7, 18, 4, 0, 0);   // Aug 18 00:00 EDT
@@ -943,16 +944,20 @@ let REAL_DATA_START_MS;   // start of the loaded timeline: REAL_TL_START_MS, or 
 // The per-second buffer is the real binary up to EXT_START_MS, then the real-data
 // extension (real-pdp-ts.bin) through EXT_END_MS. With AltScen on it is real data up to
 // ALT_START_MS, then the Scenario export (scenario-pdp-ts.bin) through ALT_END_MS.
-// Both modes end at the same time, so the timeline length is the same either way.
+// Real ends at EXT_END_MS; an Alt timeline ends with its export (_altPairCount), at most ALT_END_MS.
 const REAL_BIN_PAIR_COUNT = 16934401; // seconds in the real binary alone (indices 0..16934400, through May 1 00:00 EDT)
-const ALT_PAIR_COUNT = (ALT_END_MS - REAL_TL_START_MS) / 1000 + 1;
+// An Alt timeline ends where its export ends (header start + (n-1) steps, from the data bundle), at most ALT_END_MS.
+const _altPairCount = (ds) => {
+  const end = ds?.end != null ? Math.min(ALT_END_MS, _etToUtc(ds.end)) : ALT_END_MS;
+  return (end - REAL_TL_START_MS) / 1000 + 1;
+};
 const EXT_PAIR_COUNT = (EXT_END_MS - REAL_TL_START_MS) / 1000 + 1;
 const M100_PAIR_COUNT = (M100_END_MS - M100_START_MS) / 1000 + 1;
 let REAL_DATA_PAIR_COUNT, REAL_DATA_END_MS;
 _onAltScen(() => {
   REAL_DATA_START_MS = DATA_100M ? M100_START_MS : REAL_TL_START_MS;
-  REAL_DATA_PAIR_COUNT = DATA_100M ? M100_PAIR_COUNT : ALT_SCEN ? ALT_PAIR_COUNT : EXT_PAIR_COUNT;
-  REAL_DATA_END_MS = REAL_DATA_START_MS + (REAL_DATA_PAIR_COUNT - 1) * 1000; // 2019-06-30 23:00 EDT
+  REAL_DATA_PAIR_COUNT = DATA_100M ? M100_PAIR_COUNT : ALT_SCEN ? _altPairCount(ALT_DS) : EXT_PAIR_COUNT;
+  REAL_DATA_END_MS = REAL_DATA_START_MS + (REAL_DATA_PAIR_COUNT - 1) * 1000;
 });
 
 // Patch editor helpers (module-level, no React deps)
@@ -976,7 +981,7 @@ function _fmtPatchMs(ms) {
 const PDP_LEAD_SINCE = REAL_TL_START_MS - (1887 * 86400 + 23 * 3600 + 49 * 60) * 1000;
 let REAL_DATA_HOURS;
 _onAltScen(() => {
-  REAL_DATA_HOURS = Math.round((REAL_DATA_END_MS - REAL_DATA_START_MS) / HOUR_MS); // real: 4704 (196 days) - playhead range in hour units
+  REAL_DATA_HOURS = Math.floor((REAL_DATA_END_MS - REAL_DATA_START_MS) / HOUR_MS);   // floor: an Alt export may end mid-hour // real: 4704 (196 days) - playhead range in hour units
 });
 
 let _realDataBuf = null;      // Uint32Array once loaded
@@ -1197,7 +1202,7 @@ async function _load100M() {
   return buf;
 }
 const _fetchSeriesFor = (file, mode) => mode === '100m' ? _load100M()
-  : mode === 'alt' ? _loadMergedExport(file, ALT_DS.file, ALT_PAIR_COUNT)
+  : mode === 'alt' ? _loadMergedExport(file, ALT_DS.file, _altPairCount(ALT_DS))
   : _loadMergedExport(file, EXT_FILE, EXT_PAIR_COUNT);
 // Installs a loaded buffer (for the current DATA_MODE) with everything computed from it.
 function _installRealData(buf, file) {
@@ -1278,7 +1283,7 @@ function _loadExcess(onDone) {
   if (_excessLoading) return;
   _excessLoading = true;
   const ver = _realDataVersion, alt = _realDataBuf;
-  _loadMergedExport(_realDataFile || 'every_second_counts_pvt.pvd.gz', EXT_FILE, ALT_PAIR_COUNT)
+  _loadMergedExport(_realDataFile || 'every_second_counts_pvt.pvd.gz', EXT_FILE, _altPairCount(ALT_DS))
     .then(otl => {
       _excessLoading = false;
       if (ver !== _realDataVersion || !ALT_SCEN) { onDone?.(); return; }
