@@ -22,8 +22,7 @@ import { Btn } from './ui.jsx';
  */
 const { H } = window.__DATA;
 // - ALT SCENARIO ("AltScen") -
-// One mode per Scenario export (ALT_DATASETS), each at its own URL (/aleksander, /superbowl; /alt opens the
-// remembered one and becomes its URL). When on, the real data is swapped for that export from ALT_START_MS (the
+// One mode per Scenario export (ALT_DATASETS), each at its own URL (/aleksander, /superbowl). When on, the real data is swapped for that export from ALT_START_MS (the
 // export's start: where its scenario leaves the real data) through ALT_END_MS (Jun 30 23:00 EDT). Scenario files
 // are on a US Eastern clock labelled as UTC; _etToUtc puts their timestamps on this app's UTC.
 // The DATA dropdown switches modes in place (pushState, no page reload): _setDataMode / _setAltDataset swap the
@@ -47,7 +46,7 @@ const _scenName = (d) => SCENARIO_INFO[d.id]?.name ?? d.id;
 const ALT_DATASETS = Array.isArray(window.__DATA.ALT_DATASETS) ? window.__DATA.ALT_DATASETS : [];
 const _urlHas = (seg) => typeof window !== 'undefined' && window.location.pathname.split('/').includes(seg);
 const _urlDataset = () => ALT_DATASETS.find(d => _urlHas(_scenSlug(d))) || null;
-const _urlMode = () => _urlHas('100m') ? '100m' : (_urlDataset() || _urlHas('alt')) ? 'alt' : 'real';
+const _urlMode = () => _urlHas('100m') ? '100m' : _urlDataset() ? 'alt' : 'real';
 // The scenario shown: the URL's, else the last one picked (localStorage pvt_alt_ds), else the first.
 let ALT_DS = (() => {
   let saved = null;
@@ -57,7 +56,6 @@ let ALT_DS = (() => {
 const _urlFor = (mode, live) => ((live ? '/live' : '') + (mode === 'real' ? '' : '/' + (mode === 'alt' ? _scenSlug(ALT_DS) : mode)) || '/')
   + window.location.search + window.location.hash;
 let DATA_MODE = _urlMode();
-if (DATA_MODE === 'alt' && !_urlDataset()) window.history.replaceState(null, '', _urlFor('alt', _urlHas('live')));   // /alt -> /<slug>
 let ALT_SCEN = DATA_MODE === 'alt';
 let DATA_100M = DATA_MODE === '100m';
 const ALT_END_MS   = Date.UTC(2019, 6, 1, 3, 0, 0);     // Jun 30 23:00 EDT
@@ -6413,6 +6411,8 @@ export default function SocialBladeLive() {
   // Per-second mode (standard dashboard): swaps the 1min-gain chart for a 1s-gain
   // over the last minute, and the 1hr-gap chart for a 1min gap.
   const [dashPerSecond, setDashPerSecond] = useState(() => _ss.dashPerSecond ?? false);
+  // CHART_EVENTS markers (streams, events) on the Dashboard charts.
+  const [dashEvents, setDashEvents] = useState(() => _ss.dashEvents ?? true);
   // Default layout's short gain chart lookback multiplier: 1 | 5 | 10. Shared by the
   // 1min chart (minutes) and the /sec chart (seconds), so 10m <-> 10s etc. stay linked.
   const [dashDefGainLb, setDashDefGainLb] = useState(() => _ss.dashDefGainLb ?? 1);
@@ -6547,8 +6547,8 @@ export default function SocialBladeLive() {
     _saveSS({ speedMode, mult, dyn, desync, minuteSnap, playing, reverse, rtInterval });
   }, [speedMode, mult, dyn, desync, minuteSnap, playing, reverse, rtInterval]);
   useEffect(() => {
-    _saveSS({ view, dashWin, sbGapWin, dashShowCharts, dashPerSecond, dashDefGainLb, dashLayout, filterAudits, showExcess, chartsExcess, flareDark, flareNewsFeed, flareExtraInfo, sbDark, sbOvertake, barHidden, histStartIdx, menuOpen });
-  }, [view, dashWin, sbGapWin, dashShowCharts, dashPerSecond, dashDefGainLb, dashLayout, filterAudits, showExcess, chartsExcess, flareDark, flareExtraInfo, sbDark, sbOvertake, barHidden, histStartIdx, menuOpen]);
+    _saveSS({ view, dashWin, sbGapWin, dashShowCharts, dashPerSecond, dashEvents, dashDefGainLb, dashLayout, filterAudits, showExcess, chartsExcess, flareDark, flareNewsFeed, flareExtraInfo, sbDark, sbOvertake, barHidden, histStartIdx, menuOpen });
+  }, [view, dashWin, sbGapWin, dashShowCharts, dashPerSecond, dashEvents, dashDefGainLb, dashLayout, filterAudits, showExcess, chartsExcess, flareDark, flareExtraInfo, sbDark, sbOvertake, barHidden, histStartIdx, menuOpen]);
   useEffect(() => {
     const id = setInterval(() => { _saveSS({ [_posKey()]: posRef.current }); }, 3000);
     return () => clearInterval(id);
@@ -8649,7 +8649,7 @@ export default function SocialBladeLive() {
           <LineChart data={gdLive} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes(`gain${dashLayout}:${effectiveCi}:${dashGainPerMin}`, eDC)}
             <XAxis dataKey="t" type="number" domain={xDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
-            {chartEventLines(tMin, tAx)}
+            {dashEvents && chartEventLines(tMin, tAx)}
             {auditLines.map((a,i)=>{ const ch=appMode==='real'?a.channel:a[1]; const ts=appMode==='real'?a.ms:a[3]; const m=auditChans.find(mm=>mm.ch===ch); return <ReferenceLine key={"aud"+i} x={ts} stroke={m.color} strokeWidth={1} strokeDasharray="2 4" strokeOpacity={0.45} ifOverflow="hidden"/>; })}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={dom} allowDataOverflow/>
             {!isRTMode && <Tooltip content={<DashTooltip dc={eDC} {...dashAuditTip(gdLive, tMin)}/>}/>}
@@ -8699,7 +8699,7 @@ export default function SocialBladeLive() {
           <LineChart data={gd} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes(`gap${dashLayout}:${ci}`, eDC)}
             <XAxis dataKey="t" type="number" domain={xDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
-            {chartEventLines(tMin, tAx)}
+            {dashEvents && chartEventLines(tMin, tAx)}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={dom} allowDataOverflow/>
             {!isRTMode && <Tooltip content={<DashTooltip dc={eDC} {...dashAuditTip(gd, tMin, true)}/>}/>}
             <ReferenceLine y={0} stroke="#5a5f72" strokeWidth={1.5}/>
@@ -9235,7 +9235,7 @@ export default function SocialBladeLive() {
           <LineChart data={totalData} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes("total", eDC)}
             <XAxis dataKey="t" type="number" domain={totXDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
-            {chartEventLines(totTMin, curTime)}
+            {dashEvents && chartEventLines(totTMin, curTime)}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={totDom} allowDataOverflow/>
             {!isRTMode && <Tooltip content={<DashTooltip fmtMode={cfg.totalFmt||"subs"} dc={eDC} {...dashAuditTip(cfg.totalData, totTMin)}/>}/>}
             {dashChanFilter!=='ts'  && <Line type="monotone" dataKey={cfg.totalLineA.key} stroke={cfg.totalLineA.color} strokeWidth={2} dot={false} name={cfg.totalLineA.name} isAnimationActive={false} style={{mixBlendMode:"screen"}}/>}
@@ -9251,7 +9251,7 @@ export default function SocialBladeLive() {
           <LineChart data={totalData} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes("totalGap", eDC)}
             <XAxis dataKey="t" type="number" domain={gapXDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
-            {chartEventLines(totTMin, curTime)}
+            {dashEvents && chartEventLines(totTMin, curTime)}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={gapDom} allowDataOverflow/>
             {!isRTMode && <Tooltip content={<DashTooltip dc={eDC} {...dashAuditTip(cfg.totalData, totTMin, true)}/>}/>}
             <ReferenceLine y={0} stroke="#5a5f72" strokeWidth={1.5}/>
@@ -9422,6 +9422,7 @@ export default function SocialBladeLive() {
                 <CfgGroup title="Charts">
                   <CfgSwitch label="Gains per minute" hint="Gain charts as average subs per minute" on={dashGainPerMin} set={setDashGainPerMin}/>
                   <CfgSwitch label="Filter Audits" hint="Strip audits from charts and mark when they happened" on={filterAudits} set={setFilterAudits}/>
+                  <CfgSwitch label="Events" hint="Dotted markers for streams and events" on={dashEvents} set={setDashEvents}/>
                   <CfgRow label="Long Window" hint="Days, for Sub Gap, Total Subs and 24h Gain. 12h Gain uses half, 48h Gain twice">
                     <input type="number" min={1} step={1} value={dashWin}
                       onChange={e=>{ const v=Math.round(Number(e.target.value)); if (v>=1) setDashWin(v); }}/>
@@ -9587,7 +9588,7 @@ export default function SocialBladeLive() {
         </div>
 
         {/* = TS Sub Chart = */}
-        <div style={{ position:"absolute", left:_sbColR, top:256, width:561, height:231, overflow:"hidden", background:`linear-gradient(to bottom, ${SB_CHART_BG} calc(100% - 80px), ${SB_AXIS_BG} calc(100% - 80px))` }}>
+        <div style={{ position:"absolute", left:_sbColR, top:252, width:561, height:231, overflow:"hidden", background:`linear-gradient(to bottom, ${SB_CHART_BG} calc(100% - 80px), ${SB_AXIS_BG} calc(100% - 80px))` }}>
           <ResponsiveContainer width="100%" height="100%">
             <SbHighchart data={ts1hData} yKey="tt" color={salmon} lineWidth={3} margin={[5,10,50,10]}
               xMin={sXTs1h[0]} xMax={sXTs1h[1]} yMin={sDomTs1h[0]-(sDomTs1h[1]-sDomTs1h[0])*0.22} yMax={sDomTs1h[1]}
