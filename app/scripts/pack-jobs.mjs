@@ -4,9 +4,17 @@
 // clock, each second they cover replacing the master's when packing (in list order, a later
 // one wins). The master stays untouched; the packed copy (what gets committed and served)
 // carries the patches.
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 export const PATCH_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data-patches');
+const DATA_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'data');
+// Scenario exports, one per Scenario dataset: scenario-<dataset>-pdp-ts.bin (the Alt Scenario picker's choices).
+export const SCENARIO_DATASET_RE = /^scenario-(.+)-pdp-ts\.(bin|pvd\.gz)$/;
+const _scenarioBins = () => {
+  try { return fs.readdirSync(DATA_DIR).filter(f => f.endsWith('.bin') && SCENARIO_DATASET_RE.test(f)); }
+  catch { return []; }
+};
 const REAL_SOURCE_PATCHES = [
   'every_second_counts_pvt.patch-2018-10-29-0041.pvd.gz',   // Oct 29 2018 00:41:00 - 02:01:00 EDT, both channels: rate fix (front-loaded growth spread evenly; scripts/equalize.mjs)
   'every_second_counts_pvt.patch-2018-10-29-0435-pdp.pvd.gz',   // Oct 29 2018 04:35:42 - 04:36:15 EDT, PDP: papered over (scripts/paper.mjs)
@@ -22,7 +30,8 @@ const REAL_SOURCE_PATCHES = [
 ];
 export const PACK_JOBS = [
   ['every_second_counts_pvt_u32le.bin', 'every_second_counts_pvt.pvd.gz', Date.UTC(2018, 9, 17, 4, 0, 0), REAL_SOURCE_PATCHES.map(p => path.join(PATCH_DIR, p))],
-  ['scenario-pdp-ts.bin', 'scenario-pdp-ts.pvd.gz', undefined],   // NPT1 export: start is in its header
+  ['scenario-pdp-ts.bin', 'scenario-pdp-ts.pvd.gz', undefined],   // NPT1 export: start is in its header (unnamed, older export)
+  ..._scenarioBins().map(bin => [bin, bin.replace(/\.bin$/, '.pvd.gz'), undefined]),
   ['real-pdp-ts.bin', 'real-pdp-ts.pvd.gz', undefined],           // real-data extension (May 1 - Jun 30), NPT1
   ['PVTS_8_18_to_8_30_u32le.bin', 'PVTS_8_18_to_8_30.pvd.gz', undefined],   // 100M mode (Aug 18 - Aug 30), NPT1
 ];

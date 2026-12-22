@@ -3,6 +3,7 @@
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 import { exec } from 'child_process';
 import { packIfStale } from './scripts/pack-bin.mjs';
@@ -19,7 +20,7 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT) : DATA_ONLY ? 8081 : 
 
 // The app loads the packed (.pvd.gz) per-second files; the .bin files are the local
 // masters. Re-pack any master that is newer than its packed copy (e.g. a fresh
-// Scenario export dropped in as scenario-pdp-ts.bin), so the app never sees stale data.
+// Scenario export dropped in as scenario-<dataset>-pdp-ts.bin), so the app never sees stale data.
 for (const [bin, packed, startMs, patches = []] of PACK_JOBS) {
   try {
     const r = packIfStale(path.join(ROOT, 'data', bin), path.join(ROOT, 'data', packed), startMs, patches);
@@ -100,6 +101,33 @@ function parseM100History(text) {
   }).filter(r => r && r[0] >= Date.UTC(2019, 6, 18));
 }
 
+// Start time of a packed PVD1 file (its header's startMs: US Eastern labelled as UTC), from the first gzip block
+// only; null if unreadable.
+function pvdStart(file) {
+  try {
+    const fd = fs.openSync(file, 'r'), head = Buffer.alloc(65536);
+    const got = fs.readSync(fd, head, 0, head.length, 0);
+    fs.closeSync(fd);
+    const raw = zlib.gunzipSync(head.subarray(0, got), { finishFlush: zlib.constants.Z_SYNC_FLUSH });
+    return raw.length >= 12 && raw.toString('latin1', 0, 4) === 'PVD1' ? Number(raw.readBigInt64LE(4)) : null;
+  } catch (e) { return null; }
+}
+
+function altDatasets() {
+  let files = [];
+  try { files = fs.readdirSync(path.join(ROOT, 'data')); } catch (e) { return []; }
+  const out = [];
+  for (const f of files) {
+    const m = f === 'scenario-pdp-ts.pvd.gz' ? [f, ''] : f.match(/^scenario-(.+)-pdp-ts\.pvd\.gz$/);
+    if (!m) continue;
+    const id = m[1], audits = id ? `scenario-${id}-pdp-ts-audits.csv` : 'scenario-pdp-ts-audits.csv';
+    let a = [];
+    try { a = parseAltAudits(read(audits)); } catch (e) { a = []; }
+    out.push({ id, file: f, audits: a, start: pvdStart(path.join(ROOT, 'data', f)) });
+  }
+  return out.sort((x, y) => (x.id === '') - (y.id === '') || x.id.localeCompare(y.id));
+}
+
 function buildDataBundle() {
   const data = {
     H: [],
@@ -121,11 +149,9 @@ function buildDataBundle() {
       try { return parseAltAudits(read('real-pdp-ts-audits.csv')); }
       catch (e) { return []; }
     })(),
-    // Alt Scenario datasets (used only when the AltScen flag is on).
-    ALT_AUDITS: (() => {
-      try { return parseAltAudits(read('scenario-pdp-ts-audits.csv')); }
-      catch (e) { return []; }
-    })(),
+    // Alt Scenario datasets (used only when the AltScen flag is on): [{ id, file, audits }] per packed Scenario
+    // export, scenario-<id>-pdp-ts.pvd.gz with scenario-<id>-pdp-ts-audits.csv; id '' is the unnamed older export.
+    ALT_DATASETS: altDatasets(),
     SB_ALT: (() => {
       try { return parseSimpleSheet(read('SB_Alt.csv')); }
       catch (e) { return []; }
@@ -248,8 +274,9 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // /alt, /100m and /live (in any combination) serve the same app; /alt/<file> maps to /<file>.
-  const pageUrl = url.replace(/^(\/(alt|100m|live))+(?=\/|$)/, '') || '/';
+  // Mode paths (/live, /100m, a scenario's /<slug> such as /aleksander, in any combination) serve the same app;
+  // /<mode>/<file> maps to /<file>. A mode segment is any plain lowercase name other than the data and asset folders.
+  const pageUrl = url.replace(/^(\/(?!(?:data|assets|api)(?:\/|$))[a-z0-9-]+)+(?=\/|$)/, '') || '/';
   const filePath = path.join(ROOT, decodeURIComponent(pageUrl === '/' ? 'index.html' : pageUrl));
   fs.readFile(filePath, (err, data) => {
     if (err) { res.writeHead(404); res.end('Not found'); return; }

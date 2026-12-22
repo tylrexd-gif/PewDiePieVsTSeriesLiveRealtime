@@ -22,36 +22,61 @@ import { Btn } from './ui.jsx';
  */
 const { H } = window.__DATA;
 // - ALT SCENARIO ("AltScen") -
-// Site URL /alt (the menu button switches between / and /alt). When on, the real data is
-// swapped for the Alt Scenario datasets from ALT_START_MS (Apr 11 12:00 EDT) through
-// ALT_END_MS (Jun 30 23:00 EDT). Scenario files are on a US Eastern clock labelled as
-// UTC; the whole alt range is EDT, so their timestamps shift by +4h onto this app's UTC.
-// On when the site is opened at /alt. The Alt Scenario button switches between / and /alt
-// in place (pushState, no page reload): _setAltScen swaps the data under the running app,
-// re-running every _onAltScen block below.
+// One mode per Scenario export (ALT_DATASETS), each at its own URL (/aleksander, /superbowl; /alt opens the
+// remembered one and becomes its URL). When on, the real data is swapped for that export from ALT_START_MS (the
+// export's start: where its scenario leaves the real data) through ALT_END_MS (Jun 30 23:00 EDT). Scenario files
+// are on a US Eastern clock labelled as UTC; _etToUtc puts their timestamps on this app's UTC.
+// The DATA dropdown switches modes in place (pushState, no page reload): _setDataMode / _setAltDataset swap the
+// data under the running app, re-running every _onAltScen block below.
 // - 100M MODE -
 // Site URL /100m: a dataset of its own, Aug 18 00:00 EDT to Aug 30 00:00 EDT, unrelated to
 // the Oct 2018 - Jun 2019 timeline: the playhead, seek bar and charts cover only this
 // interval, with their own saved position. No audit list or news exist for it; YT Music
 // has no data this late, so SocialBlade and Flare use their pre-Music layouts.
-// DATA_MODE is 'real', 'alt' or '100m' (the DATA button cycles them).
-// URL flags: the mode and /live combine in either order (/live/alt, /alt/live).
+// DATA_MODE is 'real', 'alt' (with ALT_DS the scenario) or '100m' (the DATA dropdown picks them).
+// URL flags: the mode and /live combine in either order (/live/superbowl, /superbowl/live).
+// Alt Scenario datasets: the Scenario exports ({ id, file, audits, start }, from the data bundle). Each has a name
+// and URL slug: SCENARIO_INFO by export id ('' = the unnamed legacy export), else its id (lower case for the slug).
+const SCENARIO_INFO = {
+  '':          { slug: 'aleksander', name: 'Aleksander Effect' },
+  v45:         { slug: 'aleksander', name: 'Aleksander Effect' },
+  SuperbowlV2: { slug: 'superbowl',  name: 'Superbowl' },
+};
+const _scenSlug = (d) => SCENARIO_INFO[d.id]?.slug ?? d.id.toLowerCase();
+const _scenName = (d) => SCENARIO_INFO[d.id]?.name ?? d.id;
+const ALT_DATASETS = Array.isArray(window.__DATA.ALT_DATASETS) ? window.__DATA.ALT_DATASETS : [];
 const _urlHas = (seg) => typeof window !== 'undefined' && window.location.pathname.split('/').includes(seg);
-const _urlMode = () => _urlHas('100m') ? '100m' : _urlHas('alt') ? 'alt' : 'real';
-const _urlFor = (mode, live) => ((live ? '/live' : '') + (mode !== 'real' ? '/' + mode : '') || '/') + window.location.search + window.location.hash;
+const _urlDataset = () => ALT_DATASETS.find(d => _urlHas(_scenSlug(d))) || null;
+const _urlMode = () => _urlHas('100m') ? '100m' : (_urlDataset() || _urlHas('alt')) ? 'alt' : 'real';
+// The scenario shown: the URL's, else the last one picked (localStorage pvt_alt_ds), else the first.
+let ALT_DS = (() => {
+  let saved = null;
+  try { saved = localStorage.getItem('pvt_alt_ds'); } catch {}
+  return _urlDataset() || ALT_DATASETS.find(d => d.id === saved) || ALT_DATASETS[0] || { id: '', file: 'scenario-pdp-ts.pvd.gz', audits: [] };
+})();
+const _urlFor = (mode, live) => ((live ? '/live' : '') + (mode === 'real' ? '' : '/' + (mode === 'alt' ? _scenSlug(ALT_DS) : mode)) || '/')
+  + window.location.search + window.location.hash;
 let DATA_MODE = _urlMode();
+if (DATA_MODE === 'alt' && !_urlDataset()) window.history.replaceState(null, '', _urlFor('alt', _urlHas('live')));   // /alt -> /<slug>
 let ALT_SCEN = DATA_MODE === 'alt';
 let DATA_100M = DATA_MODE === '100m';
-const ALT_START_MS = Date.UTC(2019, 3, 11, 16, 0, 0);   // Apr 11 12:00 EDT
 const ALT_END_MS   = Date.UTC(2019, 6, 1, 3, 0, 0);     // Jun 30 23:00 EDT
+// The whole alt range of the old exports was EDT: a fixed +4h, still used for data known to be EDT throughout.
 const ALT_TZ_SHIFT_MS = 4 * 3600000;
+// US Eastern wall clock labelled as UTC -> UTC: EDT (+4h) from the second Sunday of March 02:00 to the first
+// Sunday of November 02:00, EST (+5h) otherwise.
+const _nthSundayUTC = (y, mon, nth) => { const d = new Date(Date.UTC(y, mon, 1)).getUTCDay(); return Date.UTC(y, mon, 1 + (7 - d) % 7 + 7 * (nth - 1)); };
+const _etToUtc = (ms) => {
+  const y = new Date(ms).getUTCFullYear();
+  const edt = ms >= _nthSundayUTC(y, 2, 2) + 2 * 3600000 && ms < _nthSundayUTC(y, 10, 1) + 2 * 3600000;
+  return ms + (edt ? 4 : 5) * 3600000;
+};
 // Real-data extension (real-pdp-ts.bin + real-pdp-ts-audits.csv): continues the real data
 // from its end (May 1 00:00 EDT) through Jun 30 23:00 EDT. Same NPT1 export format and
 // Eastern-labelled-as-UTC clock as the Scenario export. Used whenever AltScen is off.
 const EXT_START_MS = Date.UTC(2019, 4, 1, 4, 0, 0);    // May 1 00:00 EDT (= end of the real binary)
 const EXT_END_MS   = ALT_END_MS;                       // Jun 30 23:00 EDT
 const EXT_FILE     = 'real-pdp-ts.pvd.gz';
-const ALT_FILE     = 'scenario-pdp-ts.pvd.gz';
 const M100_FILE     = 'PVTS_8_18_to_8_30.pvd.gz';
 const M100_START_MS = Date.UTC(2019, 7, 18, 4, 0, 0);   // Aug 18 00:00 EDT
 const M100_END_MS   = Date.UTC(2019, 7, 30, 4, 0, 0);   // Aug 30 00:00 EDT
@@ -60,6 +85,15 @@ const M100_TS_LEAD_SINCE = Date.UTC(2019, 3, 14, 8, 57, 56);   // last lead chan
 // once at load (in file order) and again, in the same order, whenever the mode changes.
 const _altScenBlocks = [];
 const _onAltScen = (fn) => { fn(); _altScenBlocks.push(fn); };
+// The chosen Alt Scenario export's start (its file header, read by the server), on UTC; exports without one
+// (older bundles) start Apr 11 12:00 EDT.
+let ALT_START_MS;
+_onAltScen(() => { ALT_START_MS = ALT_DS.start != null ? _etToUtc(ALT_DS.start) : Date.UTC(2019, 3, 11, 16, 0, 0); });
+// The chosen export's start on the Eastern clock, as "Apr 11 12:00 ET".
+const _altStartText = () => {
+  const d = new Date(ALT_DS.start ?? Date.UTC(2019, 3, 11, 12, 0, 0)), p = (v) => String(v).padStart(2, '0');
+  return `${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]} ${d.getUTCDate()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} ET`;
+};
 const _arr = (k) => Array.isArray(window.__DATA[k]) ? window.__DATA[k] : [];
 // SocialBlade / FlareTV channel daily counts ([labelMs, value]; each value is the
 // labelled day's 23:00 ET snapshot). AltScen: real snapshots up to the last one before
@@ -116,8 +150,8 @@ _onAltScen(() => {
   // Export audit times carry milliseconds; a per-second export only includes an audit
   // from the first whole second at/after it, so round up to that second - otherwise
   // Filter Audits strips the jump one second before it appears.
-  const fromExport = (key, from) => _arr(key)
-    .map(a => ({ ms: Math.ceil((a.ms + ALT_TZ_SHIFT_MS) / 1000) * 1000, channel: a.channel, type: 'audit', magnitude: a.delta }))
+  const fromExport = (key, from) => (key === 'ALT_AUDITS' ? ALT_DS.audits : _arr(key))
+    .map(a => ({ ms: Math.ceil(_etToUtc(a.ms) / 1000) * 1000, channel: a.channel, type: 'audit', magnitude: a.delta }))
     .filter(a => a.ms >= from);
   REAL_AUDITS = DATA_100M ? [] : ALT_SCEN
     ? [..._arr('REAL_AUDITS').filter(a => a.ms < ALT_START_MS), ...fromExport('ALT_AUDITS', ALT_START_MS)].sort((x, y) => x.ms - y.ms)
@@ -984,7 +1018,7 @@ async function _fetchWithProgress(url) {
 // AltScen: real pairs up to the Scenario export's start, then the export's records
 // (NPT1: 24-byte header [magic, startMs i64, stepMs i32, n i32, chCount i32], then
 // int32 [pdp, ts] per second). The export's clock is US Eastern labelled as UTC, so its
-// timestamps are shifted by ALT_TZ_SHIFT_MS. Falls back to the real data on any mismatch.
+// timestamps go through _etToUtc. Falls back to the real data on any mismatch.
 // Per-second series files: packed PVD1 (.pvd.gz, see app/scripts/pack-bin.mjs) for
 // the deployed data; plain u32le pairs (.bin) for the dev-only raw file.
 // The packed files' downloaded bytes are kept (~15 MB + 6 MB), so switching Alt Scenario
@@ -1012,7 +1046,7 @@ async function _loadMergedExport(file, exportFile, pairCount) {
   if (pk && (pk.stepMs !== 1000 || pk.nCh < 2)) pk = null;
   const out = new Uint32Array(pairCount * 2);
   const realPairs = real.length >> 1;
-  const sw = pk ? Math.round((pk.startMs + ALT_TZ_SHIFT_MS - REAL_TL_START_MS) / 1000) : realPairs;   // first pair taken from the export
+  const sw = pk ? Math.round((_etToUtc(pk.startMs) - REAL_TL_START_MS) / 1000) : realPairs;   // first pair taken from the export
   const keep = Math.min(sw, realPairs, pairCount);
   out.set(real.subarray(0, keep * 2));
   let last = keep - 1;
@@ -1165,7 +1199,7 @@ async function _load100M() {
   return buf;
 }
 const _fetchSeriesFor = (file, mode) => mode === '100m' ? _load100M()
-  : mode === 'alt' ? _loadMergedExport(file, ALT_FILE, ALT_PAIR_COUNT)
+  : mode === 'alt' ? _loadMergedExport(file, ALT_DS.file, ALT_PAIR_COUNT)
   : _loadMergedExport(file, EXT_FILE, EXT_PAIR_COUNT);
 // Installs a loaded buffer (for the current DATA_MODE) with everything computed from it.
 function _installRealData(buf, file) {
@@ -5422,7 +5456,7 @@ const DashTooltip =({active,payload,label,fmtMode,dc,flare,flareDark,audits,audi
 };
 
 // LAYOUT: Dashboard PDP/TS milestone - see LAYOUTS.md
-const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flareDark,duration=0,seekToken=0,defaultLayout=false}) => {
+const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flareDark,duration=0,seekToken=0,defaultLayout=false,compactEta=false}) => {
   const pdpDisp = pdpSubs ?? null;
   const tsDisp  = tsSubs  ?? null;
   const d = dc || DC;
@@ -5525,9 +5559,9 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
       <div style={{fontSize:headerFs,color:d.TEXT,textAlign:"center",marginBottom:headerMb}}>Progress to Next Milestone</div>
       {renderBar("PDP",pdpDisp,d.PDP,pdpGradStart,true)}
       {renderBar("T-S",tsDisp,d.TS,tsGradStart,false)}
-      <div style={{display:"flex",justifyContent:"space-between",padding:etaPad,fontSize:etaFs,fontVariantNumeric:"tabular-nums"}}>
-        <span style={{color:d.PDP}}>PewDiePie to {pdpNext!=null?(pdpNext/1e6).toFixed(0)+"M":"\u2014"} by: <span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(pdpEta)}</span></span>
-        <span style={{color:d.TS}}>T-Series to {tsNext!=null?(tsNext/1e6).toFixed(0)+"M":"\u2014"} by: <span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(tsEta)}</span></span>
+      <div style={{display:"flex",justifyContent:"space-between",gap:u(10),padding:etaPad,fontSize:etaFs,fontVariantNumeric:"tabular-nums"}}>
+        <span style={{color:d.PDP}}>{compactEta ? "PDP \u2192 " : "PewDiePie to "}{pdpNext!=null?(pdpNext/1e6).toFixed(0)+"M":"\u2014"}{compactEta ? ": " : " by: "}<span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(pdpEta)}</span></span>
+        <span style={{color:d.TS}}>{compactEta ? "T-S \u2192 " : "T-Series to "}{tsNext!=null?(tsNext/1e6).toFixed(0)+"M":"\u2014"}{compactEta ? ": " : " by: "}<span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(tsEta)}</span></span>
       </div>
     </div>
   );
@@ -5886,12 +5920,48 @@ async function _setDataMode(mode) {
   _installRealData(buf, file);
   _onAltSwapped?.();
 }
+// Alt Scenario dataset switch: loads the chosen export (in Alt mode right away, otherwise on the next switch to
+// Alt), then installs it the way a mode switch does. A failed load keeps the current dataset.
+async function _setAltDataset(id) {
+  const next = ALT_DATASETS.find(d => d.id === id);
+  if (!next || next === ALT_DS) return;
+  const prev = ALT_DS;
+  ALT_DS = next;
+  try { localStorage.setItem('pvt_alt_ds', id); } catch {}
+  if (!ALT_SCEN) return;
+  const file = _realDataFile ?? _SMOOTH_FILE;
+  let buf = null;
+  try { buf = await _fetchSeriesFor(file, 'alt'); } catch { buf = null; }
+  if (ALT_DS !== next || !ALT_SCEN) return;   // picked again or left Alt meanwhile
+  if (!buf) { ALT_DS = prev; _onAltSwapped?.(); return; }
+  for (const fn of _altScenBlocks) fn();
+  _CHAN_NOISE_CACHE.clear();
+  _gapCrossingsCache.clear();
+  ++_realDataGen;
+  _realDataLoading = false;
+  _installRealData(buf, file);
+  _onAltSwapped?.();
+}
 const _modePath = (mode) => _urlFor(mode, _urlHas('live'));
-// Click cycles Real <-> Alt (100M -> Real). 100M is reached only by Shift+click, and only
-// on localhost; online it is reached by its URL.
-const _DATA_MODE_NEXT = { real: 'alt', alt: 'real', '100m': 'real' };
-const _dataModeTarget = (cur, shift) => (shift && DEV_MODE_ALLOWED && cur !== '100m') ? '100m' : _DATA_MODE_NEXT[cur];
-const _DATA_MODE_LABEL = { real: 'Real Data', alt: 'Alt Scenario', '100m': '100M' };
+// DATA dropdown value: 'real', '100m' or 'scen:<export id>'. Switches to it (push: also adds a history entry with
+// its URL; browser back/forward pass false). Returns false when it is already shown.
+const _pickDataMode = (value, push = true) => {
+  const cur = _altSwitchTarget ?? DATA_MODE;
+  if (value.startsWith('scen:')) {
+    const d = ALT_DATASETS.find(x => x.id === value.slice(5));
+    if (!d || (cur === 'alt' && d === ALT_DS)) return false;
+    _setAltDataset(d.id);   // sets ALT_DS now; loads it here only when Alt is already on
+    if (push) window.history.pushState(null, '', _modePath('alt'));
+    if (cur !== 'alt') _setDataMode('alt');
+    return true;
+  }
+  if (value === cur) return false;
+  if (push) window.history.pushState(null, '', _modePath(value));
+  _setDataMode(value);
+  return true;
+};
+// The URL's dropdown value.
+const _urlDataValue = () => { const m = _urlMode(); return m === 'alt' ? 'scen:' + (_urlDataset() || ALT_DS).id : m; };
 // localStorage key of the saved playhead: the real and Alt modes share one timeline, 100M has its own.
 const _posKey = () => DATA_100M ? 'pos100m' : 'pos';
 
@@ -6353,6 +6423,8 @@ export default function SocialBladeLive() {
   // .dash-gap classes. (`_alt*` helpers and `ALT_*` elsewhere are the Alt Scenario data mode,
   // not this layout.) Migrates the legacy boolean _ss.dashAltLayout on first load.
   const [dashLayout, setDashLayout] = useState(() => _ss.dashLayout != null ? _ss.dashLayout : (_ss.dashAltLayout ? 1 : 0));
+  const [alt2ShortWin, setAlt2ShortWin] = useState(0); // 0: 10m (ci 0), 1: 1h (ci 1)
+  const [alt2MedCi, setAlt2MedCi] = useState(4);       // 3: 12h, 4: 24h, 5: 48h
   const dashDefaultLayout = dashLayout < 2;
   const dashDefaultPlus = dashLayout === 1;
   const defDenseCharts = false; // Default layout's dense charts removed
@@ -6549,9 +6621,10 @@ export default function SocialBladeLive() {
   // Data mode switch: the data was swapped in place (see _setDataMode) - re-render on it,
   // keeping everything else. Only the playhead moves: to the other timeline's saved position
   // when entering or leaving 100M, otherwise only if the new timeline ends before it.
-  // Browser back/forward between /, /alt and /100m switches too.
+  // Browser back/forward between /, the scenario URLs and /100m switches too.
   const posKeyRef = useRef(_posKey());
   const [altSwitching, setAltSwitching] = useState(false);   // the other mode's data is being built
+  const [altDsId, setAltDsId] = useState(ALT_DS.id);          // Alt Scenario dataset shown in the picker
   useEffect(() => {
     _onAltSwapped = () => {
       setRealDataReady(_realDataBuf ? _realDataVersion : 0);
@@ -6567,8 +6640,9 @@ export default function SocialBladeLive() {
         dispatch({type:"BUMP_SEEK"});
       }
       setAltSwitching(false);
+      setAltDsId(ALT_DS.id);
     };
-    const onPop = () => { setLiveUrl(_urlHas('live')); const m = _urlMode(); if (m !== (_altSwitchTarget ?? DATA_MODE)) { setAltSwitching(true); _setDataMode(m); } };
+    const onPop = () => { setLiveUrl(_urlHas('live')); if (_pickDataMode(_urlDataValue(), false)) setAltSwitching(true); };
     window.addEventListener('popstate', onPop);
     return () => { _onAltSwapped = null; window.removeEventListener('popstate', onPop); };
   }, []);
@@ -8429,10 +8503,10 @@ export default function SocialBladeLive() {
   // Dashboard charts render directly (ChartTween is not used: per-frame re-renders
   // cost too much). The static anim keeps the renderers' interface.
   const _tweenChart = (render) => render(curTime, { target: curTime, dom: (id, dom) => dom });
-  const renderDashGainChart = (ci, h, cfg) => _tweenChart((t, anim) => _renderDashGainChartAt(ci, h, cfg, t, anim));
-  const renderDashGapChart = (ci, gapLabel, h, cfg) => _tweenChart((t, anim) => _renderDashGapChartAt(ci, gapLabel, h, cfg, t, anim));
+  const renderDashGainChart = (ci, h, cfg, extraControls = null) => _tweenChart((t, anim) => _renderDashGainChartAt(ci, h, cfg, t, anim, extraControls));
+  const renderDashGapChart = (ci, gapLabel, h, cfg, extraControls = null) => _tweenChart((t, anim) => _renderDashGapChartAt(ci, gapLabel, h, cfg, t, anim, extraControls));
   const renderDashTotalCharts = (cfg, h=260, wrapStyle=null, which=null) => _tweenChart((t, anim) => _renderDashTotalChartsAt(cfg, h, wrapStyle, which, t, anim));
-  const _renderDashGainChartAt = (ci, h, cfg, curTime, anim) => {
+  const _renderDashGainChartAt = (ci, h, cfg, curTime, anim, extraControls = null) => {
     const tNew = anim.target;   // newest data time; curTime = sliding axis time
     // 5min toggle: swap ci=1 (10min lookback) to ci=8 (5min lookback) when enabled
     // and data for ci=8 is available (non-empty) in this cfg.
@@ -8551,6 +8625,7 @@ export default function SocialBladeLive() {
     const dom = anim.dom('g', domT);
     const cardControls = (
       <React.Fragment>
+        {extraControls}
         {ci === 1 && has5mData && (
           <React.Fragment>
             <DashChip on={!dashGain5min} onClick={() => setDashGain5min(false)}>10m</DashChip>
@@ -8590,7 +8665,7 @@ export default function SocialBladeLive() {
   };
 
   // LAYOUT: Dashboard chart card renderer - see LAYOUTS.md
-  const _renderDashGapChartAt = (ci, gapLabel, h, cfg, curTime, anim) => {
+  const _renderDashGapChartAt = (ci, gapLabel, h, cfg, curTime, anim, extraControls = null) => {
     const tNew = anim.target;   // newest data time; curTime = sliding axis time
     const [lb, span] = gainCharts[ci];
     const lbMs = Math.round(lb * HOUR_MS);
@@ -8619,7 +8694,7 @@ export default function SocialBladeLive() {
     const domT = dashGetRange(gd, ["gap"], tAx, tMin);
     const dom = anim.dom('gap', domT);
     return (
-      <DashChartCard title={(cfg.viewPrefix || "") + gapLabel} dc={eDC} onExpand={openExplorer({ kind: "gap", title: "Subscriber Gap", t0: tMin, t1: curTime })}>
+      <DashChartCard title={(cfg.viewPrefix || "") + gapLabel} extra={extraControls} dc={eDC} onExpand={openExplorer({ kind: "gap", title: "Subscriber Gap", t0: tMin, t1: curTime })}>
         <ResponsiveContainer width="100%" height={h}>
           <LineChart data={gd} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashAxes(`gap${dashLayout}:${ci}`, eDC)}
@@ -8948,8 +9023,193 @@ export default function SocialBladeLive() {
       </div>
     );
   };
+  // Side-by-side dashboard layout V2 (menu: Alt V2): framed panels, channel-bound local clocks,
+  // 24h background curves, head-to-head momentum bars + growth gap, and a 4-row chart grid with
+  // a full-width Subscriber Gap hero chart.
+  const _fmtAlt2Clock = (ms, offHours, label) => {
+    const d = new Date(ms + offHours * 3600000);
+    const t = [d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()].map(v => String(v).padStart(2, "0")).join(":");
+    return `${t} ${label}`;
+  };
+  const _fmtAlt2Net = (diff) => {
+    if (diff == null) return "--";
+    const abs = Math.abs(diff);
+    const num = abs >= 10000 ? (abs / 1000).toFixed(1) + "k"
+      : abs >= 1000 ? (abs / 1000).toFixed(2).replace(/\.00$/, "") + "k"
+      : Math.round(abs).toLocaleString();
+    return (diff >= 0 ? "PDP +" : "T-S +") + num;
+  };
+  const dashAltV2Channel = (chan, leading, subsLabel, showRates, flag, localClock) => (
+    <div className="dash-chan dash-alt2-chan dash-def-bg" style={{"--chan":chan.color}}>
+      <DashBgSpark data={dashBgTotalData} k={chan.ch === "pdp" ? "pt" : "tt"} curTime={curTime}
+        live={_bgLive ? (chan.ch === "pdp" ? _bgLive.pt : _bgLive.tt) : null} color={chan.color}/>
+      <div className="dash-chan-head">
+        <img src={chan.icon} alt=""/>
+        <div className="dash-chan-id">
+          <div className="dash-chan-title">
+            <span className="dash-chan-name" style={{color:chan.color}}>{chan.name}</span>
+            {flag && <span className="dash-flag dash-alt2-flag">{flag}</span>}
+            <span className="dash-chan-crown" role="img" aria-label="Ahead" style={{visibility:leading?"visible":"hidden"}}>👑</span>
+          </div>
+        </div>
+        {localClock && <div className="dash-alt2-local-tz">{localClock}</div>}
+      </div>
+      <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
+      <div className="dash-chan-subs">{subsLabel}</div>
+      {showRates && <div className="dash-rates dash-alt2-rates">
+        {[0,1,2].map(i=>(
+          <div key={i} className="dash-rate">
+            <div>{chan.rateLabels[i]}</div>
+            <div style={{color:chan.rates[i]!=null?(chan.rates[i]>=0?"#4ade80":"#f87171"):eDC.DIM}}>{_dashRate(chan.rates[i])}</div>
+          </div>
+        ))}
+        <div className="dash-rate dash-rate-audit"><div>Audit</div><div>{dashAuditValue(chan.lastAudit)}</div></div>
+      </div>}
+    </div>
+  );
+  const renderAltV2Dashboard = ({
+    barH, chanA, chanB, gap, leadingIsA,
+    aheadLabel, aheadName, leadDuration,
+    subsLabel, showRates,
+    chartCfg, milestoneEl,
+  }) => {
+    const tzMs = tzDisplayMs || curPoint?.t || curTime;
+    const showTz = !flareHides("timezones") && tzMs;
+    const estOff = showTz ? _getEasternOffset(tzMs) : -5;
+    const estLbl = estOff === -4 ? "EDT" : "EST";
+    const ukOff  = showTz ? _getUKOffset(tzMs) : 0;
+    const ukLbl  = ukOff === 1 ? "BST" : "GMT";
+    const estDateObj = showTz ? new Date(tzMs + estOff * 3600000) : null;
+    const estDateStr = estDateObj ? estDateObj.toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short",month:"short",day:"numeric",year:"numeric"}) : "";
+    const ukClock = showTz ? <><span className="dash-flag">{"\ud83c\uddec\ud83c\udde7"}</span> {_fmtAlt2Clock(tzMs, ukOff, ukLbl)}</> : null;
+    const inClock = showTz ? <><span className="dash-flag">{"\ud83c\uddee\ud83c\uddf3"}</span> {_fmtAlt2Clock(tzMs, 5.5, "IST")}</> : null;
+
+    const psOn = dashPerSecond && chartCfg.gainData[7] != null;
+    const shortCi = alt2ShortWin === 0 ? 0 : 1;
+    const shortGapLabel = alt2ShortWin === 0 ? "10min Gap" : "1hr Gap";
+    const shortWinChips = (
+      <React.Fragment>
+        <DashChip on={alt2ShortWin === 0} onClick={() => setAlt2ShortWin(0)}>10m</DashChip>
+        <DashChip on={alt2ShortWin === 1} onClick={() => setAlt2ShortWin(1)}>1h</DashChip>
+      </React.Fragment>
+    );
+    const medWinChips = (
+      <React.Fragment>
+        <DashChip on={alt2MedCi === 3} onClick={() => setAlt2MedCi(3)}>12h</DashChip>
+        <DashChip on={alt2MedCi === 4} onClick={() => setAlt2MedCi(4)}>24h</DashChip>
+        <DashChip on={alt2MedCi === 5} onClick={() => setAlt2MedCi(5)}>48h</DashChip>
+      </React.Fragment>
+    );
+
+    const momRows = [
+      { lbl: "1m", a: chanA.rates[0], b: chanB.rates[0] },
+      { lbl: "1h", a: chanA.rates[1], b: chanB.rates[1] },
+      { lbl: "1d", a: chanA.rates[2], b: chanB.rates[2] },
+    ];
+
+    return (
+      <div className="ui dash dash-layout-alt dash-layout-alt2" style={{height:`calc(100vh - ${barH}px)`}}>
+        {/* LEFT SCOREBOARD */}
+        <div className="dash-alt2-left">
+          <div className="dash-alt2-fit">
+            {dashAltV2Channel(chanA, leadingIsA, subsLabel, showRates, "\ud83c\uddf8\ud83c\uddea", ukClock)}
+
+            {/* Centerpiece: Sub Gap + Channel Ahead + Head-to-Head Momentum */}
+            <div className="dash-panel dash-alt2-gap-card">
+              <div className="dash-alt2-gap-top">
+                <div className="dash-alt2-gap-main">
+                  <div className="l">Sub Gap</div>
+                  <div className="v" style={{color:dashGapColor(gap, leadingIsA)}}>{dashRenderSubGap(gap)}</div>
+                </div>
+                <div className="dash-alt2-gap-ahead">
+                  <div className="l">{aheadLabel}</div>
+                  <div className="n" style={{color:leadingIsA?chanA.color:chanB.color}}>{aheadName}</div>
+                  <div className="d">{leadDuration}</div>
+                </div>
+              </div>
+              {showRates && <div className="dash-alt2-mom">
+                {momRows.map(r => {
+                  const has = r.a != null && r.b != null;
+                  let pPct = 50;
+                  if (has) {
+                    if (r.a > 0 && r.b > 0) pPct = Math.max(4, Math.min(96, (r.a / (r.a + r.b)) * 100));
+                    else if (r.a > 0 && r.b <= 0) pPct = 100;
+                    else if (r.b > 0 && r.a <= 0) pPct = 0;
+                  }
+                  const diff = has ? r.a - r.b : null;
+                  const diffColor = diff == null ? eDC.DIM : diff >= 0 ? chanA.color : chanB.color;
+                  return (
+                    <div key={r.lbl} className="dash-alt2-mom-row">
+                      <span className="m-lbl">{r.lbl}</span>
+                      <div className="m-bar">
+                        <div className="m-a" style={{width: `${pPct}%`, background: chanA.color}}/>
+                        <div className="m-b" style={{width: `${100 - pPct}%`, background: chanB.color}}/>
+                      </div>
+                      <span className="m-net" style={{color: diffColor}}>{_fmtAlt2Net(diff)}</span>
+                    </div>
+                  );
+                })}
+              </div>}
+            </div>
+
+            {dashAltV2Channel(chanB, !leadingIsA, subsLabel, showRates, "\ud83c\uddee\ud83c\uddf3", inClock)}
+
+            {/* Framed Milestone */}
+            <div className="dash-panel dash-alt2-mile">{milestoneEl}</div>
+
+            {/* Balanced Footer: Primary Clock + Speed | Takeovers + Time Ahead */}
+            <div className="dash-panel dash-alt2-foot">
+              <div className="dash-alt2-foot-clock">
+                {showTz && <>
+                  <div className="d">{estDateStr}</div>
+                  <div className="t"><b>{_fmtAlt2Clock(tzMs, estOff, estLbl)}</b> <span className="dash-flag">{"\ud83c\uddfa\ud83c\uddf8"}</span></div>
+                </>}
+                <div className="spd">
+                  <span className="l">Speed</span>{" "}
+                  <b>{effectiveSpeed!=null?Math.round(effectiveSpeed)+"s/s":mult.toFixed(mult<10?2:0)+"x"}</b>
+                </div>
+              </div>
+              <div className="dash-alt2-foot-stats">
+                {exPanelOn ? renderExcessReadout() : (
+                  <div className="dash-takeovers">
+                    <div className="l">Number of Takeovers</div>
+                    <div><b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b> <span className="l">({tsTakeoverCount})</span></div>
+                    <div className="l">Total Time T-Series Ahead</div>
+                    <b style={{color:eDC.TS}}>{tsAheadSecs}</b>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT CHART WALL: 3 aligned 2-col rows + Full-Width Subscriber Gap Hero */}
+        <div className="dash-right dash-alt2-right">
+          <div className="dash-row">
+            {renderDashGainChart(psOn ? 7 : shortCi, "100%", chartCfg, shortWinChips)}
+            {renderDashGapChart(shortCi, shortGapLabel, "100%", chartCfg, shortWinChips)}
+          </div>
+          <div className="dash-row">
+            {renderDashGainChart(2, "100%", chartCfg)}
+            {renderDashGapChart(2, "24hr Gap", "100%", chartCfg)}
+          </div>
+          <div className="dash-row">
+            {dashRawDelta ? renderDashRawDeltaChart() : renderDashGainChart(alt2MedCi, "100%", chartCfg, medWinChips)}
+            {renderDashTotalCharts(chartCfg, "100%", null, 'subs')}
+          </div>
+          <div className="dash-row dash-alt2-hero-row" style={{"--cols":1}}>
+            {renderDashTotalCharts(chartCfg, "100%", null, 'gap')}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
   // LAYOUT: Dashboard Default/Alt dispatcher - see LAYOUTS.md
-  const renderDualDashboard = (props) => props.defaultLayout ? renderDefaultDashboard(props) : renderAltDashboard(props);
+  const renderDualDashboard = (props) =>
+    props.layout === 3 ? renderAltV2Dashboard(props)
+    : props.defaultLayout ? renderDefaultDashboard(props)
+    : renderAltDashboard(props);
 
 
   // LAYOUT: Dashboard chart card renderer - see LAYOUTS.md
@@ -9111,9 +9371,14 @@ export default function SocialBladeLive() {
               {[{id:"socialblade",label:"SocialBlade"},{id:"flare",label:"Flare"},{id:"dashboard",label:"Dashboard"}].map(opt=>
                 <button type="button" key={opt.id} aria-pressed={view===opt.id} onClick={()=>setView(opt.id)}>{opt.label}</button>)}
             </div>
-            {/* DATA: cycles Real Data -> Alt Scenario -> 100M (kept in the URL; swaps the datasets in place) */}
-            <button type="button" className="pb-btn" data-mode={DATA_100M?"100m":ALT_SCEN?"alt":undefined} aria-busy={!!altSwitching} onClick={(e)=>{ const m = _dataModeTarget(_altSwitchTarget ?? DATA_MODE, e.shiftKey); window.history.pushState(null, '', _modePath(m)); setAltSwitching(true); _setDataMode(m); }}
-              title={DATA_100M ? "100M: just Aug 18 00:00 - Aug 30 00:00 EDT, separate from the other data. Click for Real Data" : ALT_SCEN ? `Alternate 'Aleksander Effect' scenario, from Apr 11 12:00 EDT. Click for Real Data` : "Real data. Click for the alternate 'Aleksander Effect' scenario, from Apr 11 12:00 EDT"}>{altSwitching ? "Switching…" : _DATA_MODE_LABEL[DATA_MODE]}</button>
+            {/* DATA: Real Data, one entry per scenario (each at its own URL), 100M on localhost; swaps the data in place */}
+            <select className="pb-btn" data-mode={DATA_100M?"100m":ALT_SCEN?"alt":undefined} aria-label="Data" aria-busy={!!altSwitching} disabled={!!altSwitching}
+              value={DATA_100M ? "100m" : ALT_SCEN ? "scen:" + altDsId : "real"} onChange={(e) => { if (_pickDataMode(e.target.value)) setAltSwitching(true); }}
+              title={DATA_100M ? "100M: just Aug 18 00:00 - Aug 30 00:00 EDT, separate from the other data" : ALT_SCEN ? `Alternate '${_scenName(ALT_DS)}' scenario, from ${_altStartText()}` : "Real data"}>
+              <option value="real">Real Data</option>
+              {ALT_DATASETS.filter((d, i) => ALT_DATASETS.findIndex(x => _scenSlug(x) === _scenSlug(d)) === i).map(d => <option key={d.id} value={"scen:" + d.id}>{_scenName(d)}</option>)}
+              {(DEV_MODE_ALLOWED || DATA_100M) && <option value="100m">100M</option>}
+            </select>
             {/* SETTINGS: everything specific to the current view, in a popover */}
             <button type="button" className="pb-btn" popovertarget="cfg-panel" title={viewName + " settings"}>
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M1 4h6M11 4h2M1 10h2M7 10h6"/><circle cx="9" cy="4" r="1.8"/><circle cx="5" cy="10" r="1.8"/></svg>
@@ -9151,7 +9416,7 @@ export default function SocialBladeLive() {
               </CfgGroup>}
               {view==="dashboard" && <>
                 <CfgGroup title="Layout">
-                  <CfgChoice label="Layout" value={dashLayout} set={setDashLayout} options={[[0,"Default"],[1,"Default+"],[2,"Alt"]]}/>
+                  <CfgChoice label="Layout" value={dashLayout} set={setDashLayout} options={[[0,"Default"],[1,"Default+"],[2,"Alt"],[3,"Alt V2"]]}/>
                   <CfgChoice label="Channels" value={dashChanFilter} set={setDashChanFilter} options={[["both","Both"],["pdp","PDP"],["ts","TS"]]}/>
                 </CfgGroup>
                 <CfgGroup title="Charts">
@@ -9884,7 +10149,7 @@ export default function SocialBladeLive() {
       {/* LAYOUT: Dashboard entry point - see LAYOUTS.md */}
       {view === "dashboard" && (() => {
         const barH = barHidden ? 0 : ctrlBarH;
-        const normalMilestoneEl = <DashMilestone pdpSubs={mileDisplayPt} tsSubs={mileDisplayTt} pdpDaily={predRatePdp} tsDaily={predRateTs} curTime={curTime} dc={eDC} duration={isRTMode?dur:0} seekToken={seekToken} defaultLayout={false}/>;
+        const normalMilestoneEl = <DashMilestone pdpSubs={mileDisplayPt} tsSubs={mileDisplayTt} pdpDaily={predRatePdp} tsDaily={predRateTs} curTime={curTime} dc={eDC} duration={isRTMode?dur:0} seekToken={seekToken} defaultLayout={false} compactEta={dashLayout === 3}/>;
         const dashMilestoneEl = normalMilestoneEl;
         if (dashShowCharts) {
           // Charts Show Excess: live end-dot values from the excess series at curTime.
@@ -9920,6 +10185,7 @@ export default function SocialBladeLive() {
               denseData:{ gainData:denseGainData, gapData:denseGapData, totalData:denseTotalData } },
             pairedLabels:dashDefaultLayout?["1hr Gap","24hr Gap"]:["10min Gap","1hr Gap","24hr Gap"],
             defaultLayout:dashDefaultLayout,
+            layout:dashLayout,
             milestoneEl:dashMilestoneEl,
             timezonesEl:!flareHides("timezones")&&(curPoint?.t||tzDisplayMs)?(<div className="dash-clocks">
               {TIMEZONES.map(z=>{const off=z.getOffset(tzDisplayMs);const label=z.label==="EST"?(off===-4?"EDT":"EST"):z.label==="GMT"?(off===1?"BST":"GMT"):z.label;const d=new Date(tzDisplayMs+off*3600000);const dateStr=d.toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short",month:"long",day:"numeric",year:"numeric"});const timeStr=String(d.getUTCHours()).padStart(2,"0")+":"+String(d.getUTCMinutes()).padStart(2,"0")+":"+String(d.getUTCSeconds()).padStart(2,"0");return(<div key={z.label}><div>{dateStr}</div><div><b>{timeStr}{" "}{label}</b>{" "}<span className="dash-flag">{z.flag}</span></div></div>);})}

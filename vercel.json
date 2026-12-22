@@ -3,24 +3,14 @@
   "outputDirectory": "app/dist",
   "rewrites": [
     { "source": "/data/bundle.js", "destination": "/api/bundle" },
-    { "source": "/alt", "destination": "/index.html" },
-    { "source": "/100m", "destination": "/index.html" },
-    { "source": "/live", "destination": "/index.html" },
-    { "source": "/alt/live", "destination": "/index.html" },
-    { "source": "/live/alt", "destination": "/index.html" },
-    { "source": "/100m/live", "destination": "/index.html" },
-    { "source": "/live/100m", "destination": "/index.html" },
-    { "source": "/100m/live/:path*", "destination": "/:path*" },
-    { "source": "/live/100m/:path*", "destination": "/:path*" },
-    { "source": "/100m/:path*", "destination": "/:path*" },
-    { "source": "/alt/live/:path*", "destination": "/:path*" },
-    { "source": "/live/alt/:path*", "destination": "/:path*" },
-    { "source": "/alt/:path*", "destination": "/:path*" },
-    { "source": "/live/:path*", "destination": "/:path*" }
+    { "source": "/:a((?!data$|assets$|api$)[a-z0-9-]+)", "destination": "/index.html" },
+    { "source": "/:a((?!data$|assets$|api$)[a-z0-9-]+)/:b((?!data$|assets$|api$)[a-z0-9-]+)", "destination": "/index.html" },
+    { "source": "/:a((?!data$|assets$|api$)[a-z0-9-]+)/:b((?!data$|assets$|api$)[a-z0-9-]+)/:path*", "destination": "/:path*" },
+    { "source": "/:a((?!data$|assets$|api$)[a-z0-9-]+)/:path*", "destination": "/:path*" }
   ],
   "functions": {
     "api/bundle.js": {
-      "includeFiles": "app/dist/data/*.{tsv,csv,json}"
+      "includeFiles": "app/dist/data/{*.tsv,*.csv,*.json,scenario-*.pvd.gz}"
     }
   }
 }
