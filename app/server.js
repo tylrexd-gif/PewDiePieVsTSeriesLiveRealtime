@@ -8,15 +8,17 @@ import { fileURLToPath } from 'url';
 import { exec } from 'child_process';
 import { packIfStale } from './scripts/pack-bin.mjs';
 import { PACK_JOBS } from './scripts/pack-jobs.mjs';
+import { freePort } from './scripts/free-port.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, 'dist');
 const PATCHES_PATH = path.join(ROOT, 'data', 'manual_patches.json');
 
 // --data flag: serve only the data/API routes on port 8081 for use with `vite dev`.
-// Without the flag: full static server + Chrome launch on port 8080 (production mode).
+// Without the flag: full static server + Chrome launch on port 8180 (production mode). Scenario Live starts at
+// 8080; browser settings are stored per port, so separate ports keep each app's settings with both open.
 const DATA_ONLY = process.argv.includes('--data');
-const PORT = process.env.PORT ? parseInt(process.env.PORT) : DATA_ONLY ? 8081 : 8080;
+const PORT = process.env.PORT ? parseInt(process.env.PORT) : DATA_ONLY ? 8081 : 8180;
 
 // The app loads the packed (.pvd.gz) per-second files; the .bin files are the local
 // masters. Re-pack any master that is newer than its packed copy (e.g. a fresh
@@ -289,17 +291,22 @@ const server = http.createServer((req, res) => {
   });
 });
 
+// Starts on the first free port from PORT up, so another app's window is never opened by mistake.
+const listenFrom = async (from) => {
+  const port = await freePort(from);
+  if (port !== from) console.warn(`Port ${from} in use, using ${port}.`);
+  _tryPort = port;
+  server.listen(port);
+};
 let _tryPort = PORT;
+// The port was taken between the check and the listen.
 server.on('error', e => {
-  if (e.code === 'EADDRINUSE') {
-    _tryPort += 1;
-    if (_tryPort > PORT + 10) { console.error('No free port found, giving up.'); process.exit(1); }
-    console.warn(`Port ${_tryPort - 1} in use, trying ${_tryPort}...`);
-    server.listen(_tryPort);
-  } else throw e;
+  if (e.code === 'EADDRINUSE') listenFrom(_tryPort + 1);
+  else throw e;
 });
+listenFrom(PORT);
 
-server.listen(PORT, () => {
+server.on('listening', () => {
   const actualPort = server.address().port;
   if (DATA_ONLY) {
     console.log(`\nData server running at http://localhost:${actualPort}`);

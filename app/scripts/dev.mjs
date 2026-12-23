@@ -1,14 +1,16 @@
 import { spawn } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { freePort } from './free-port.mjs';
 
 const children = new Set();
 let shuttingDown = false;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-function start(name, command, args) {
+function start(name, command, args, env) {
   const child = spawn(command, args, {
     stdio: 'inherit',
+    env: { ...process.env, ...env },
   });
   children.add(child);
   child.on('exit', (code, signal) => {
@@ -42,5 +44,7 @@ if (smokeMs > 0) setTimeout(() => shutdown(0), smokeMs);
 
 const viteBin = path.join(__dirname, '..', 'node_modules', 'vite', 'bin', 'vite.js');
 
-start('data server', process.execPath, ['server.js', '--data']);
-start('vite', process.execPath, [viteBin, '--host', '127.0.0.1']);
+// First free ports; Vite proxies to the data server's (DATA_PORT, vite.config.js).
+const dataPort = await freePort(8081), vitePort = await freePort(5173);
+start('data server', process.execPath, ['server.js', '--data'], { PORT: String(dataPort) });
+start('vite', process.execPath, [viteBin, '--host', '127.0.0.1', '--port', String(vitePort)], { DATA_PORT: String(dataPort) });
