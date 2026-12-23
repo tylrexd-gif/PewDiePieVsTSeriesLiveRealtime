@@ -6339,8 +6339,12 @@ export default function SocialBladeLive() {
   const effectiveMaxIdx = appMode === 'real' ? rdMaxIdx : maxIdx;
   const [pb, dispatch] = useReducer(playbackReducer, initialPlayback);
   const { playing, reverse, speedMode, mult: shownMult, hiddenMult, dyn, desync, seekToken, minuteSnap } = pb;
+  // Dev mode (Shift+H) exists only when the app is served locally - never on the online site,
+  // even if a saved 'pvt_devmode' flag is left over from before this check.
+  const [devMode, setDevMode] = useState(() => { if (!DEV_MODE_ALLOWED) return false; try { return localStorage.getItem('pvt_devmode') === '1'; } catch { return false; } });
   // The real multiplier: drives playback and animations. Speed readouts use shownMult.
-  const mult = shownMult * hiddenMult;
+  // hiddenMult applies only in dev mode, where its field is shown.
+  const mult = devMode ? shownMult * hiddenMult : shownMult;
   const _ssRef = useRef(null);
   if (_ssRef.current === null) _ssRef.current = _loadSS();
   const _ss = _ssRef.current;
@@ -6483,9 +6487,6 @@ export default function SocialBladeLive() {
   const [inspectorPinned, setInspectorPinned] = useState(false);
   const [inspectorPinnedTime, setInspectorPinnedTime] = useState(null);
   const [inspectorCount, setInspectorCount] = useState(60);
-  // Dev mode (Shift+H) exists only when the app is served locally - never on the online site,
-  // even if a saved 'pvt_devmode' flag is left over from before this check.
-  const [devMode, setDevMode] = useState(() => { if (!DEV_MODE_ALLOWED) return false; try { return localStorage.getItem('pvt_devmode') === '1'; } catch { return false; } });
   const [patchEditorOpen, setPatchEditorOpen] = useState(false);
   const [patches, setPatches] = useState(() => {
     const d = window.__DATA.MANUAL_PATCHES;
@@ -9380,9 +9381,9 @@ export default function SocialBladeLive() {
               <input type="range" className="pb-range" aria-label="Playback speed" aria-valuetext={parseFloat(shownMult.toFixed(2))+"x"} min={MULT_LOG_MIN} max={MULT_LOG_MAX} step={0.01} value={Math.log10(shownMult)} style={{"--fill":"#6fcf8a","--p":(Math.log10(shownMult)-MULT_LOG_MIN)/(MULT_LOG_MAX-MULT_LOG_MIN)}} onChange={e=>dispatch({type:"SET_MULT",mult:Math.pow(10,parseFloat(e.target.value))})} onMouseUp={e=>e.target.blur()}/>
               <MultInput label="Playback speed multiplier" value={shownMult} onChange={v=>dispatch({type:"SET_MULT",mult:v})}/>
             </div>
-            <div className="pb-field" title="Multiplies the real speed without changing the displayed speed"><span>Hidden</span>
+            {devMode && <div className="pb-field" title="Multiplies the real speed without changing the displayed speed"><span>Hidden</span>
               <MultInput label="Hidden speed multiplier" value={hiddenMult} onChange={v=>dispatch({type:"SET_HIDDEN_MULT",mult:v})}/>
-            </div>
+            </div>}
             {/* Dynamic: getDynSpeed drives rAF-paced playhead at gap-dependent rate */}
             {speedMode==="1m" && <button type="button" className="pb-btn" aria-pressed={!!dyn} onClick={()=>dispatch({type:"TOGGLE_DYN"})} title="Dynamic speed: gap-dependent rate">Dynamic<span style={{minWidth:38,textAlign:"right",fontWeight:400}}>{isDyn?(effectiveSpeed!=null?Math.round(effectiveSpeed):0)+'s/s':''}</span></button>}
           </div>
