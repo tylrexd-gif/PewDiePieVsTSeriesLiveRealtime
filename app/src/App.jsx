@@ -2158,7 +2158,27 @@ const ChartTween = ({ target, active, durMs, resetKey, render }) => {
 const _ALT_FUTURE_STEPS = 4;
 // Ticks of the target range that fall inside the (animating) shown range.
 
-const initialPlayback = { playing:false, reverse:false, speedMode:"rt", mult:1, dyn:false, desync:0, seekToken:0, minuteSnap:false };
+// Typed multiplier field. We can't bind the input directly to `value` because parseFloat strips
+// trailing dots - typing "2" -> "2." -> "2.5" would lose the dot at the intermediate step. It
+// keeps its own text, reports every valid parse, and syncs back from `value` only while the
+// input isn't focused (so external changes - slider, Now button - propagate without
+// trampling in-progress typing).
+const _multStr = (v) => String(parseFloat(v.toFixed(2)));
+const MultInput = ({ value, onChange, label }) => {
+  const ref = useRef(null);
+  const [text, setText] = useState(() => _multStr(value));
+  useEffect(() => { if (document.activeElement !== ref.current) setText(_multStr(value)); }, [value]);
+  return (
+    <span className="pb-group" style={{gap:4}}><input ref={ref} type="text" inputMode="decimal" value={text}
+      onChange={e=>{ const s=e.target.value; setText(s); const v=parseFloat(s); if(!isNaN(v)&&v>=MULT_MIN&&v<=MULT_MAX)onChange(v); }}
+      onBlur={()=>setText(_multStr(value))}
+      onKeyDown={e=>{ if(e.key==="Enter")e.target.blur(); }}
+      aria-label={label} className="pb-input pb-num"/>x</span>
+  );
+};
+
+// mult: the playback speed the UI shows. hiddenMult: multiplies the real speed on top of it, shown nowhere.
+const initialPlayback = { playing:false, reverse:false, speedMode:"rt", mult:1, hiddenMult:1, dyn:false, desync:0, seekToken:0, minuteSnap:false };
 
 function playbackReducer(state, action) {
   switch (action.type) {
@@ -2171,6 +2191,7 @@ function playbackReducer(state, action) {
     case "TOGGLE_MINUTE_SNAP": return { ...state, minuteSnap: !state.minuteSnap };
     case "BUMP_SEEK": return { ...state, seekToken: state.seekToken + 1 };
     case "SET_MULT": return { ...state, mult: Math.max(MULT_MIN, Math.min(MULT_MAX, action.mult)) };
+    case "SET_HIDDEN_MULT": return { ...state, hiddenMult: Math.max(MULT_MIN, Math.min(MULT_MAX, action.mult)) };
     case "TOGGLE_DYN": return { ...state, dyn: !state.dyn };
     default: return state;
   }
@@ -2969,7 +2990,7 @@ const CasinoStatic = ({ value, signed, decimals = 0, empty = "—" }) => {
   const abs = Math.abs(num);
   const formatted = decimals ? (abs / Math.pow(10, decimals)).toFixed(decimals) : abs.toLocaleString();
   return (
-    <span style={CASINO_ROOT_STYLE}>
+    <span className="casino" style={CASINO_ROOT_STYLE}>
       {prefix && <span style={CASINO_SIGN_STYLE}>{prefix}</span>}
       {formatted.split("").map((ch, i) => (ch === "," || ch === ".")
         ? <span key={"c"+i} style={CASINO_SEP_STYLE}>{ch}</span>
@@ -3013,7 +3034,7 @@ const CasinoCounter =({ value, signed, duration = 3400, seekToken = 0, decimals 
   let dIdx = 0;
 
   return (
-    <span style={CASINO_ROOT_STYLE}>
+    <span className="casino" style={CASINO_ROOT_STYLE}>
       {prefix && <span style={CASINO_SIGN_STYLE}>{prefix}</span>}
       {formatted.split("").map((ch, i) => {
         if (ch === "," || ch === ".") return <span key={"c"+i} style={CASINO_SEP_STYLE}>{ch}</span>;
@@ -6082,7 +6103,11 @@ const BAR_CSS = `
   .pb-live[aria-pressed="true"]::before { animation:pb-pulse 2s ease-in-out infinite; }
 }
 @keyframes pb-pulse { 50% { opacity:.35; } }
+.pb-speed { gap:14px; flex-wrap:wrap; }
+.pb-speed .pb-field > .pb-range { width:100px; }
 @media (max-width: 1679px) { .pb-keys { display:none; } }
+/* Tighter speed controls, so both rows still fit at 1280px. */
+@media (max-width: 1400px) { .pb-speed { gap:10px; } .pb-speed .pb-steps, .pb-speed .pb-field > .pb-range { width:70px; } .pb-speed .pb-num { width:44px; } }
 @media (max-width: 760px) { .pb-seek { order:1; flex-basis:100%; } .pb-end { margin-left:0; } }
 @media (pointer: coarse) { .pb-btn, .pb-select, .pb-input { min-height:40px; } .pb-seg button { min-height:34px; } .pb-range { height:40px; } }
 `;
@@ -6313,7 +6338,9 @@ export default function SocialBladeLive() {
   const rdMaxIdx = REAL_DATA_HOURS; // 4704 hours - real data playhead ceiling
   const effectiveMaxIdx = appMode === 'real' ? rdMaxIdx : maxIdx;
   const [pb, dispatch] = useReducer(playbackReducer, initialPlayback);
-  const { playing, reverse, speedMode, mult, dyn, desync, seekToken, minuteSnap } = pb;
+  const { playing, reverse, speedMode, mult: shownMult, hiddenMult, dyn, desync, seekToken, minuteSnap } = pb;
+  // The real multiplier: drives playback and animations. Speed readouts use shownMult.
+  const mult = shownMult * hiddenMult;
   const _ssRef = useRef(null);
   if (_ssRef.current === null) _ssRef.current = _loadSS();
   const _ss = _ssRef.current;
@@ -6334,22 +6361,6 @@ export default function SocialBladeLive() {
   // Stashed in a ref so the rAF loop and the keyboard arrow handler can
   // read the current rule without re-init on view changes.
   const dynGapRef = useRef(() => null);
-
-  // Local text state for the mult number input. We can't bind the input
-  // directly to `mult` because parseFloat strips trailing dots - typing
-  // "2" -> "2." -> "2.5" would re-render as "2" -> "2" -> "2.5", losing the
-  // dot at the intermediate step and forcing the user to write the dot
-  // BETWEEN existing digits rather than after them. Keep a string here,
-  // dispatch to mult on every valid parse, and sync the string back from
-  // mult only when the input isn't focused (so external changes - slider,
-  // Now button - propagate without trampling in-progress typing).
-  const multInputRef = useRef(null);
-  const [multText, setMultText] = useState(() => String(parseFloat(mult.toFixed(2))));
-  useEffect(() => {
-    if (document.activeElement !== multInputRef.current) {
-      setMultText(String(parseFloat(mult.toFixed(2))));
-    }
-  }, [mult]);
 
   // Compute "Now" position: map current real-world clock to 2019 timeline
   const initNowPos = useMemo(() => nowToPos(), []);
@@ -6514,6 +6525,7 @@ export default function SocialBladeLive() {
       // Resuming the last visit: restore the saved playback settings.
       dispatch({type:"SET_MODE", mode: _ss.speedMode ?? "rt"});
       dispatch({type:"SET_MULT", mult: _ss.mult ?? 1});
+      dispatch({type:"SET_HIDDEN_MULT", mult: _ss.hiddenMult ?? 1});
       // Dynamic only exists on top of 1m (SET_MODE clears it otherwise).
       if (_ss.dyn && _ss.speedMode === "1m") dispatch({type:"TOGGLE_DYN"});
       dispatch({type:"SET_DESYNC", value: _ss.desync ?? 0.69});
@@ -6549,8 +6561,8 @@ export default function SocialBladeLive() {
 
   // Persist settings to localStorage
   useEffect(() => {
-    _saveSS({ speedMode, mult, dyn, desync, minuteSnap, playing, reverse, rtInterval });
-  }, [speedMode, mult, dyn, desync, minuteSnap, playing, reverse, rtInterval]);
+    _saveSS({ speedMode, mult: shownMult, hiddenMult, dyn, desync, minuteSnap, playing, reverse, rtInterval });
+  }, [speedMode, shownMult, hiddenMult, dyn, desync, minuteSnap, playing, reverse, rtInterval]);
   useEffect(() => {
     _saveSS({ view, dashWin, sbGapWin, dashShowCharts, dashPerSecond, dashEvents, dashDefGainLb, dashLayout, filterAudits, showExcess, chartsExcess, flareDark, flareNewsFeed, flareExtraInfo, sbDark, sbOvertake, barHidden, histStartIdx, menuOpen });
   }, [view, dashWin, sbGapWin, dashShowCharts, dashPerSecond, dashEvents, dashDefGainLb, dashLayout, filterAudits, showExcess, chartsExcess, flareDark, flareExtraInfo, sbDark, sbOvertake, barHidden, histStartIdx, menuOpen]);
@@ -6695,6 +6707,7 @@ export default function SocialBladeLive() {
     dispatch({type:"SET_DESYNC", value:0});
     if (minuteSnap) dispatch({type:"TOGGLE_MINUTE_SNAP"});
     dispatch({type:"SET_MULT", mult:1});
+    dispatch({type:"SET_HIDDEN_MULT", mult:1});
     dispatch({type:"PLAY"});
   };
   // Gap text update throttle for RT modes (every 5 data-seconds)
@@ -7436,7 +7449,11 @@ export default function SocialBladeLive() {
 
   // effectiveSpeed: absolute sim-sec/real-sec shown next to the Dynamic button.
   // Multiplied by modeBaseSec so 1min/s and 1hr/s modes display the true combined rate.
-  const effectiveSpeed = isDyn ? dynRate * mult : null;
+  const effectiveSpeed = isDyn ? dynRate * shownMult : null;
+  // Sim-seconds per real second in every mode, for the Default dashboard's Playback Speed.
+  // Like every speed readout, it leaves hiddenMult out.
+  const simSpeed = effectiveSpeed ?? shownMult * modeBaseSec;
+  const simSpeedLabel = simSpeed.toLocaleString("en-US", { maximumFractionDigits: simSpeed < 10 ? 3 : simSpeed < 100 ? 1 : 0 }) + "s/s";
   const dur = rtRollAnimDuration(rtInterval, effectiveMult);
 
   // LAYOUT: SocialBlade counter helper - see LAYOUTS.md
@@ -8818,7 +8835,7 @@ export default function SocialBladeLive() {
         ))}
         <div className="dash-def-audit"><span>Audit:</span> {dashAuditValue(chan.lastAudit)}</div>
       </div>, DASH_DEF_STYLE === "bg")}
-      <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
+      <div className={"sub-count dash-count" + (Math.round(chan.display) >= 1e8 ? " dash-count-9" : "")}>{dashRenderCounter(chan.display)}</div>
       <div className="dash-chan-subs">{subsLabel}</div>
     </div>
   );
@@ -8909,8 +8926,11 @@ export default function SocialBladeLive() {
     milestoneEl, timezonesEl,
   }) => {
     const useDense = chartCfg.denseData && defDenseCharts;
+    // Gain titles without their chart window: "1min Gain", not "1min Gain / 1hr".
+    const gainLabels = chartCfg.gainLabels.map(l => l.split(" / ")[0]);
     const defChartCfg = useDense ? {
       ...chartCfg,
+      gainLabels,
       gainData: chartCfg.denseData.gainData,
       totalData: chartCfg.denseData.totalData,
       skGain: "xgalt",
@@ -8919,7 +8939,7 @@ export default function SocialBladeLive() {
       skDTot: "dtotalt",
       skXGapTot: "xgaptotalt",
       skDGapTot: "dgaptotalt",
-    } : chartCfg;
+    } : { ...chartCfg, gainLabels };
     const defGapChartCfg = useDense ? {
       ...defChartCfg,
       gainData: chartCfg.denseData.gapData,
@@ -8943,7 +8963,7 @@ export default function SocialBladeLive() {
               {timezonesEl}
               <div className="dash-def-speed">
                 <div>Playback Speed</div>
-                <b>{effectiveSpeed!=null?Math.round(effectiveSpeed)+"s/s":mult.toFixed(mult<10?2:0)+"x"}</b>
+                <b>{simSpeedLabel}</b>
               </div>
             </div>
           </div>
@@ -8978,9 +8998,9 @@ export default function SocialBladeLive() {
       {/* Chart grid: 4 (Default) or 5 (Default+) cols x 2 rows - 47% of the height */}
       {dashDefaultPlus ? (
       <div className="dash-def-grid" style={{"--cols":5}}>
-        <div style={{gridColumn:1,gridRow:1}}>{renderDashGapChart(0,"10min Gap","100%",defGapChartCfg)}</div>
-        <div style={{gridColumn:2,gridRow:1}}>{renderDashGapChart(1,"1hr Gap","100%",defGapChartCfg)}</div>
-        <div style={{gridColumn:3,gridRow:1}}>{renderDashGapChart(2,"24hr Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:1,gridRow:1}}>{renderDashGapChart(0,"10min Sub Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:2,gridRow:1}}>{renderDashGapChart(1,"1hr Sub Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:3,gridRow:1}}>{renderDashGapChart(2,"24hr Sub Gap","100%",defGapChartCfg)}</div>
         <div style={{gridColumn:4,gridRow:1}}>{renderDashTotalCharts(defChartCfg,"100%",null,'gap')}</div>
         <div style={{gridColumn:1,gridRow:2}}>{renderDashGainChart(psDef?7:0,"100%",defChartCfg)}</div>
         <div style={{gridColumn:2,gridRow:2}}>{renderDashGainChart(1,"100%",defChartCfg)}</div>
@@ -8990,8 +9010,8 @@ export default function SocialBladeLive() {
       </div>
       ) : (
       <div className="dash-def-grid" style={{"--cols":4}}>
-        <div style={{gridColumn:1,gridRow:1}}>{renderDashGapChart(6,"1hr Gap","100%",defGapChartCfg)}</div>
-        <div style={{gridColumn:2,gridRow:1}}>{renderDashGapChart(2,"24hr Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:1,gridRow:1}}>{renderDashGapChart(6,"1hr Sub Gap","100%",defGapChartCfg)}</div>
+        <div style={{gridColumn:2,gridRow:1}}>{renderDashGapChart(2,"24hr Sub Gap","100%",defGapChartCfg)}</div>
         <div style={{gridColumn:3,gridRow:1}}>{renderDashTotalCharts(defChartCfg,"100%",null,'gap')}</div>
         <div style={{gridColumn:1,gridRow:2}}>{renderDashGainChart(psDef?7:6,"100%",defChartCfg)}</div>
         <div style={{gridColumn:2,gridRow:2}}>{renderDashGainChart(2,"100%",defChartCfg)}</div>
@@ -9171,7 +9191,7 @@ export default function SocialBladeLive() {
                 </>}
                 <div className="spd">
                   <span className="l">Speed</span>{" "}
-                  <b>{effectiveSpeed!=null?Math.round(effectiveSpeed)+"s/s":mult.toFixed(mult<10?2:0)+"x"}</b>
+                  <b>{effectiveSpeed!=null?Math.round(effectiveSpeed)+"s/s":shownMult.toFixed(shownMult<10?2:0)+"x"}</b>
                 </div>
               </div>
               <div className="dash-alt2-foot-stats">
@@ -9343,7 +9363,7 @@ export default function SocialBladeLive() {
 
         {/* Row 2: speed on the left; view, data and settings on the right */}
         <div className="pb-row">
-          <div className="pb-group" role="group" aria-label="Speed" style={{gap:14,flexWrap:"wrap"}}>
+          <div className="pb-group pb-speed" role="group" aria-label="Speed">
             <select className="pb-select" aria-label="Speed mode" value={speedMode} onChange={e=>{dispatch({type:"SET_MODE",mode:e.target.value});e.target.blur();}}>
               {ALL_MODES.map(m=><option key={m.key} value={m.key}>{m.label}</option>)}
             </select>
@@ -9357,12 +9377,11 @@ export default function SocialBladeLive() {
             </label>}
             {/* Mult slider in log10-space: -1..2 = 0.1x..100x; 0 = 1x centered */}
             <div className="pb-field"><span>Playback speed</span>
-              <input type="range" className="pb-range" aria-label="Playback speed" aria-valuetext={parseFloat(mult.toFixed(2))+"x"} min={MULT_LOG_MIN} max={MULT_LOG_MAX} step={0.01} value={Math.log10(mult)} style={{width:100,"--fill":"#6fcf8a","--p":(Math.log10(mult)-MULT_LOG_MIN)/(MULT_LOG_MAX-MULT_LOG_MIN)}} onChange={e=>dispatch({type:"SET_MULT",mult:Math.pow(10,parseFloat(e.target.value))})} onMouseUp={e=>e.target.blur()}/>
-              <span className="pb-group" style={{gap:4}}><input ref={multInputRef} type="text" inputMode="decimal" value={multText}
-                  onChange={e=>{ const s=e.target.value; setMultText(s); const v=parseFloat(s); if(!isNaN(v)&&v>=MULT_MIN&&v<=MULT_MAX)dispatch({type:"SET_MULT",mult:v}); }}
-                  onBlur={()=>setMultText(String(parseFloat(mult.toFixed(2))))}
-                  onKeyDown={e=>{ if(e.key==="Enter")e.target.blur(); }}
-                  aria-label="Playback speed multiplier" className="pb-input pb-num"/>x</span>
+              <input type="range" className="pb-range" aria-label="Playback speed" aria-valuetext={parseFloat(shownMult.toFixed(2))+"x"} min={MULT_LOG_MIN} max={MULT_LOG_MAX} step={0.01} value={Math.log10(shownMult)} style={{"--fill":"#6fcf8a","--p":(Math.log10(shownMult)-MULT_LOG_MIN)/(MULT_LOG_MAX-MULT_LOG_MIN)}} onChange={e=>dispatch({type:"SET_MULT",mult:Math.pow(10,parseFloat(e.target.value))})} onMouseUp={e=>e.target.blur()}/>
+              <MultInput label="Playback speed multiplier" value={shownMult} onChange={v=>dispatch({type:"SET_MULT",mult:v})}/>
+            </div>
+            <div className="pb-field" title="Multiplies the real speed without changing the displayed speed"><span>Hidden</span>
+              <MultInput label="Hidden speed multiplier" value={hiddenMult} onChange={v=>dispatch({type:"SET_HIDDEN_MULT",mult:v})}/>
             </div>
             {/* Dynamic: getDynSpeed drives rAF-paced playhead at gap-dependent rate */}
             {speedMode==="1m" && <button type="button" className="pb-btn" aria-pressed={!!dyn} onClick={()=>dispatch({type:"TOGGLE_DYN"})} title="Dynamic speed: gap-dependent rate">Dynamic<span style={{minWidth:38,textAlign:"right",fontWeight:400}}>{isDyn?(effectiveSpeed!=null?Math.round(effectiveSpeed):0)+'s/s':''}</span></button>}

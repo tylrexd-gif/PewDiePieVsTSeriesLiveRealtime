@@ -447,7 +447,13 @@
 
   /* Default/Default+: channels | clocks, then Sub Gap | milestone | ahead. Cards spread their content over
      their height (space-evenly), so spare height never collects in one place. */
-  .dash-def-channels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) calc(300 * var(--u)); gap: 8px; min-block-size: 0; }
+  /* The clocks column is just wide enough for the longest date ("Wed, September 12, 2018", 251u). */
+  .dash-def-channels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) calc(274 * var(--u)); gap: 8px; min-block-size: 0; }
+  /* Drop shadow on all scoreboard text (inherited). Counters clip each digit to its own box while it
+     rolls, which would cut a text-shadow off, so they are shadowed as a whole with a filter. */
+  .dash-def-fit { text-shadow: 0 calc(2 * var(--u)) calc(3 * var(--u)) rgb(0 0 0 / 0.65); }
+  .dash-def-fit .casino { text-shadow: none; filter: drop-shadow(0 calc(2 * var(--u)) calc(1.5 * var(--u)) rgb(0 0 0 / 0.65)); }
+  .dash-def-fit :is(.dash-count, .dash-def-gap) .casino { filter: drop-shadow(0 0.045em 0.035em rgb(0 0 0 / 0.65)); }
   .dash-def-chan { display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; padding: calc(14 * var(--u)) calc(20 * var(--u)); }
   .dash-def-chan .dash-chan-head { inline-size: 100%; margin: 0; gap: calc(14 * var(--u)); }
   .dash-def-chan .dash-chan-head > img { inline-size: calc(100 * var(--u)); block-size: calc(100 * var(--u)); }
@@ -464,7 +470,9 @@
   .dash-def-bg > :not(.dash-bg-spark) { position: relative; }
   .dash-def-bg .dash-chan-name { text-box: trim-both cap alphabetic; }
   .dash-bg-spark { position: absolute; inset: 0; z-index: -1; inline-size: 100%; block-size: 100%; overflow: visible; pointer-events: none; }
-  .dash-def-chan .dash-count { font-size: calc(84 * var(--u)); inline-size: 100%; }
+  .dash-def-chan .dash-count { font-size: calc(90 * var(--u)); inline-size: 100%; }
+  /* 9 digits (100M+): about as wide as 8 digits at full size. */
+  .dash-def-chan .dash-count-9 { font-size: calc(81 * var(--u)); }
   .dash-def-chan .dash-chan-subs { margin: 0; font-size: calc(19 * var(--u)); }
   .dash-def-rates { display: grid; grid-template-columns: auto calc(100 * var(--u)); gap: calc(3 * var(--u)) calc(10 * var(--u)); margin-inline: auto 0; font-size: calc(16 * var(--u)); }
   .dash-def-rates > span:nth-child(odd) { color: var(--ui-dim); }
@@ -472,8 +480,10 @@
   /* Audit: its own line under the rates, not held to their columns. */
   .dash-def-audit { grid-column: 1 / -1; font-weight: 700; }
   .dash-def-audit > span { color: var(--ui-dim); font-weight: 400; }
-  .dash-def-tz { display: flex; flex-direction: column; justify-content: space-evenly; padding: calc(10 * var(--u)) calc(16 * var(--u)); }
-  .dash-def-tz .dash-clocks { font-size: calc(20 * var(--u)); }
+  .dash-def-tz { display: flex; flex-direction: column; justify-content: space-evenly; padding: calc(10 * var(--u)); }
+  /* Clocks join the panel's own column, so the spare height is shared between all four blocks. */
+  .dash-def-tz .dash-clocks { display: contents; font-size: calc(20 * var(--u)); }
+  .dash-def-tz .dash-clocks > div { margin: 0; }
   .dash-def-speed { padding-block-start: calc(8 * var(--u)); border-block-start: 1px solid var(--ui-border); font-size: calc(20 * var(--u)); }
   .dash-def-speed > div { color: var(--ui-dim); font-size: 0.7em; }
   /* Same four tracks as the chart grid below (milestone spans two), so the panel edges line up. */
@@ -540,6 +550,10 @@
     .dash-card:not(:hover, :focus-within) .dash-card-head > :not(.dash-card-title) { opacity: 0; pointer-events: none; }
   }
   .dash-card-title { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
+  .dash-layout-default .dash-card-title { font-size: 15px; }
+  /* The head reaches down over the chart's own 4px top margin to the plot's top line, so the title
+     has equal space above and below. Same total height as the base 28px + 4px. */
+  .dash-layout-default .dash-card-head { min-block-size: 36px; margin-block-end: -4px; }
   .dash-card-tools { display: inline-flex; align-items: center; flex: none; gap: 1px; }
   .dash-card-sep { inline-size: 1px; block-size: 12px; margin: 0 3px; background: var(--ui-border-strong); }
   .dash-card-body { flex: 1; min-block-size: 0; }
