@@ -189,7 +189,8 @@ const _estParents = (sp) => Array.isArray(sp[3]) && sp[3].length ? sp[3]
 // so panning/zooming ChartExplorer never warps or shifts a single point.
 // Est Fit ALWAYS runs on the raw (unsmoothed) binary so anchor boundaries, multipliers,
 // and r= figures are identical regardless of whether Smooth or Raw is selected in the UI.
-const _getEstRawBuf = () => (_realDataFile === 'every_second_counts_pvt_u32le.raw.bin' && _realDataBuf) ? _realDataBuf : _rawAltBuf;
+const _RAW_FILE = 'every_second_counts_pvt_raw.pvd.gz';
+const _getEstRawBuf = () => (_realDataFile === _RAW_FILE && _realDataBuf) ? _realDataBuf : _rawAltBuf;
 
 const _estFitModelCache = new Map();
 let _estFitCacheBuf = null;
@@ -1767,7 +1768,7 @@ function excessAt(t) {
   return { pdp: _exVal(idx, 0), ts: _exVal(idx, 1) };
 }
 
-// Secondary buffer: always the raw (unsmoothed) binary, loaded on demand for delta chart & Est Fit.
+// Secondary buffer: always the raw (unsmoothed) compressed PVD1 binary, loaded on demand for delta chart & Est Fit.
 let _rawAltBuf = null;
 let _rawAltLoading = false;
 let _rawAltCbs = [];
@@ -1777,9 +1778,10 @@ function _loadRawAlt(onDone) {
   if (_rawAltLoading) return;
   _rawAltLoading = true;
   const flush = () => { _rawAltLoading = false; const cbs = _rawAltCbs; _rawAltCbs = []; cbs.forEach(fn => fn()); };
-  fetch('/data/every_second_counts_pvt_u32le.raw.bin')
+  fetch('/data/' + _RAW_FILE)
     .then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); })
-    .then(ab => { _rawAltBuf = new Uint32Array(ab); flush(); })
+    .then(gunzipIfNeeded)
+    .then(ab => { _rawAltBuf = unpackPVD(ab, Uint32Array).data; flush(); })
     .catch(flush);
 }
 function rawAltAt(t) {
@@ -7311,7 +7313,7 @@ export default function SocialBladeLive() {
   // Load the real-data binary once on mount; trigger re-render when done.
   useEffect(() => {
     const file = rawMode
-      ? 'every_second_counts_pvt_u32le.raw.bin'   // dev-only, local plain binary
+      ? _RAW_FILE   // compressed PVD1 raw (unsmoothed) counts
       : _SMOOTH_FILE;
     setRealDataReady(0);
     _reloadRealData(file, () => {

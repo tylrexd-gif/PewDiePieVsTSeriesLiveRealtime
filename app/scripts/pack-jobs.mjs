@@ -30,6 +30,7 @@ const REAL_SOURCE_PATCHES = [
 ];
 export const PACK_JOBS = [
   ['every_second_counts_pvt_u32le.bin', 'every_second_counts_pvt.pvd.gz', Date.UTC(2018, 9, 17, 4, 0, 0), REAL_SOURCE_PATCHES.map(p => path.join(PATCH_DIR, p))],
+  ['every_second_counts_pvt_u32le.raw.bin', 'every_second_counts_pvt_raw.pvd.gz', Date.UTC(2018, 9, 17, 4, 0, 0)],
   ['scenario-pdp-ts.bin', 'scenario-pdp-ts.pvd.gz', undefined],   // NPT1 export: start is in its header (unnamed, older export)
   ..._scenarioBins().map(bin => [bin, bin.replace(/\.bin$/, '.pvd.gz'), undefined]),
   ['real-pdp-ts.bin', 'real-pdp-ts.pvd.gz', undefined],           // real-data extension (May 1 - Jun 30), NPT1
