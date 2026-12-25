@@ -337,6 +337,7 @@
   .dash-chan-spark { inline-size: calc(140 * var(--u)); max-inline-size: 100%; }
   .dash-count { font-weight: 800; font-size: calc(66 * var(--u)); line-height: 1; letter-spacing: 0; text-align: center; font-variant-numeric: tabular-nums; }
   .dash-chan-subs { margin: calc(2 * var(--u)) 0 calc(8 * var(--u)); color: var(--ui-dim); font-size: calc(16 * var(--u)); text-align: center; }
+.dash-est-tag { color: #f59e0b; font-weight: 600; margin-left: 0.4em; font-size: 0.85em; }
   /* Rates: fixed column shares; the Audit column is wider for its count + time. */
   .dash-rates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.7fr); gap: calc(8 * var(--u)); }
   .dash-rate { min-inline-size: 0; }

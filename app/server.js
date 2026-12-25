@@ -182,6 +182,10 @@ function buildDataBundle() {
       try { return JSON.parse(fs.readFileSync(PATCHES_PATH, 'utf8')); }
       catch (e) { return { invalidated_audits: [], invalidated_ids: [], audit_invalidations: [], smooth_windows: [] }; }
     })(),
+    ESTIMATED_SPANS: (() => {
+      try { return JSON.parse(read('estimated_spans.json')); }
+      catch (e) { return { pdp: [], ts: [] }; }
+    })(),
   };
   return `window.__DATA = ${JSON.stringify(data)};`;
 }

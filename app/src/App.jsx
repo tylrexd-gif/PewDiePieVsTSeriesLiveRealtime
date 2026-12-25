@@ -94,6 +94,462 @@ const _altStartText = () => {
   return `${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][d.getUTCMonth()]} ${d.getUTCDate()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} ET`;
 };
 const _arr = (k) => Array.isArray(window.__DATA[k]) ? window.__DATA[k] : [];
+
+// Dev-only Estimated vs Exact data spans per channel: [[startMs, endMs, method], ...].
+// Sorted, non-overlapping UTC intervals from helper/detect-estimated.js.
+const ESTIMATED_SPANS = (() => {
+  const raw = window.__DATA?.ESTIMATED_SPANS;
+  return {
+    pdp: Array.isArray(raw?.pdp) ? raw.pdp : [],
+    ts:  Array.isArray(raw?.ts)  ? raw.ts  : [],
+  };
+})();
+function estMethodAt(t, ch) {
+  if (t == null || DATA_100M) return null;
+  if (ALT_SCEN && t >= ALT_START_MS) return null;
+  const list = ESTIMATED_SPANS[ch];
+  if (!list || !list.length) return null;
+  let lo = 0, hi = list.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const s = list[mid];
+    if (t < s[0]) hi = mid - 1;
+    else if (t >= s[1]) lo = mid + 1;
+    else return s[2];
+  }
+  return null;
+}
+function estRawSpansInRange(t0, t1, ch) {
+  if (DATA_100M || t1 <= t0) return [];
+  const hiLim = ALT_SCEN ? Math.min(t1, ALT_START_MS) : t1;
+  if (hiLim <= t0) return [];
+  const list = ESTIMATED_SPANS[ch];
+  if (!list || !list.length) return [];
+  let lo = 0, hi = list.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (list[mid][1] <= t0) lo = mid + 1;
+    else hi = mid;
+  }
+  const out = [];
+  for (let i = lo; i < list.length && list[i][0] < hiLim; i++) {
+    out.push(list[i]);
+  }
+  return out;
+}
+function estSpansInRange(t0, t1, ch) {
+  const hiLim = ALT_SCEN ? Math.min(t1, ALT_START_MS) : t1;
+  return estRawSpansInRange(t0, t1, ch).map(s => [Math.max(s[0], t0), Math.min(s[1], hiLim), s[2]]);
+}
+// Merges PDP and/or TS estimated spans in [t0, t1] into non-overlapping full-height vertical bands:
+// PDP only -> blue, TS only -> red/pink, both -> purple (no horizontal split seam across the plot).
+function estMergedBands(t0, t1, chans) {
+  const wantP = chans.includes('pdp'), wantT = chans.includes('ts');
+  const pSpans = wantP ? estSpansInRange(t0, t1, 'pdp') : [];
+  const tSpans = wantT ? estSpansInRange(t0, t1, 'ts') : [];
+  if (!pSpans.length && !tSpans.length) return [];
+  const pts = [];
+  for (let i = 0; i < pSpans.length; i++) pts.push(pSpans[i][0], pSpans[i][1]);
+  for (let i = 0; i < tSpans.length; i++) pts.push(tSpans[i][0], tSpans[i][1]);
+  pts.sort((a, b) => a - b);
+  const out = [];
+  let pi = 0, ti = 0;
+  for (let k = 0; k < pts.length - 1; k++) {
+    const s = pts[k], e = pts[k + 1];
+    if (e <= s) continue;
+    const mid = (s + e) / 2;
+    while (pi < pSpans.length && pSpans[pi][1] <= mid) pi++;
+    while (ti < tSpans.length && tSpans[ti][1] <= mid) ti++;
+    const pk = (pi < pSpans.length && pSpans[pi][0] <= mid && mid < pSpans[pi][1]) ? pSpans[pi][2] : null;
+    const tk = (ti < tSpans.length && tSpans[ti][0] <= mid && mid < tSpans[ti][1]) ? tSpans[ti][2] : null;
+    if (!pk && !tk) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.e === s && prev.pk === pk && prev.tk === tk) { prev.e = e; continue; }
+    const both = !!(pk && tk);
+    const fill = both ? 'rgba(168,85,247,0.17)' : pk ? 'rgba(79,142,247,0.16)' : 'rgba(247,79,116,0.16)';
+    const bar  = both ? 'rgba(192,132,252,0.78)' : pk ? 'rgba(79,142,247,0.72)' : 'rgba(247,79,116,0.72)';
+    const txt  = both ? 'rgba(216,180,254,0.94)' : pk ? 'rgba(147,197,253,0.92)' : 'rgba(253,164,175,0.92)';
+    const label = both ? (pk === tk ? pk : `${pk} / ${tk}`) : (pk || tk);
+    out.push({ s, e, pk, tk, fill, bar, txt, label });
+  }
+  return out;
+}
+const _estParents = (sp) => Array.isArray(sp[3]) && sp[3].length ? sp[3]
+  : sp[2] === '4d-avg' ? [-2, -1, 1, 2]
+  : sp[2] === '3d-avg' ? [-2, -1, 1]
+  : sp[2] === '2d-fwd' ? [1, 2]
+  : sp[2] === '2d-sym' ? [-1, 1]
+  : sp[2] === '1d' ? [-1]
+  : sp[2] === '1d-fwd' ? [1]
+  : sp[2] === '2d' ? [-2]
+  : [-2, -1];
+
+// Cached per-span piecewise-constant anchor model keyed by (_realDataVersion, ch, spanS, spanE).
+// Strictly anchored to the fixed span boundaries — NEVER to the moving viewport [t0, t1] —
+// so panning/zooming ChartExplorer never warps or shifts a single point.
+// Est Fit ALWAYS runs on the raw (unsmoothed) binary so anchor boundaries, multipliers,
+// and r= figures are identical regardless of whether Smooth or Raw is selected in the UI.
+const _getEstRawBuf = () => (_realDataFile === 'every_second_counts_pvt_u32le.raw.bin' && _realDataBuf) ? _realDataBuf : _rawAltBuf;
+
+const _estFitModelCache = new Map();
+let _estFitCacheBuf = null;
+
+function _getEstSpanModel(ch, spanS, spanE, parents) {
+  const rawBuf = _getEstRawBuf();
+  if (!rawBuf || DATA_100M) return null;
+  if (_estFitCacheBuf !== rawBuf) {
+    _estFitModelCache.clear();
+    _estFitCacheBuf = rawBuf;
+  }
+  const key = `${ch}|${spanS}|${spanE}`;
+  if (_estFitModelCache.has(key)) return _estFitModelCache.get(key);
+
+  const chIdx = ch === 'pdp' ? 0 : 1;
+  const maxIdx = Math.min(REAL_DATA_PAIR_COUNT - 1, (rawBuf.length >> 1) - 1);
+  const DAY_SEC = 86400;
+  const iSpanS = Math.max(1, Math.round((spanS - REAL_DATA_START_MS) / 1000));
+  const iSpanE = Math.min(maxIdx, Math.round((spanE - REAL_DATA_START_MS) / 1000));
+  const spanLen = iSpanE - iSpanS;
+  if (spanLen < 30 || spanLen > 24 * 3600) {
+    _estFitModelCache.set(key, null);
+    return null;
+  }
+
+  // 10-second block prefix sums across [iSpanS, iSpanE): averages out Smooth-mode per-second
+  // jitter while keeping full sensitivity for ~2–4 minute anchors and exact sum ratios (sy/sx).
+  const stepSec = 10;
+  const B = Math.floor(spanLen / stepSec);
+  if (B < 3) {
+    _estFitModelCache.set(key, null);
+    return null;
+  }
+  const pN = new Float64Array(B + 1), pX = new Float64Array(B + 1), pY = new Float64Array(B + 1);
+  const pXX = new Float64Array(B + 1), pYY = new Float64Array(B + 1), pXY = new Float64Array(B + 1);
+  for (let b = 0; b < B; b++) {
+    const i0 = iSpanS + b * stepSec;
+    let ok = true, x = 0, y = 0;
+    for (let s = 0; s < stepSec; s++) {
+      const i = i0 + s;
+      const dy = rawBuf[i * 2 + chIdx] - rawBuf[(i - 1) * 2 + chIdx];
+      if (Math.abs(dy) > 150) { ok = false; break; }
+      y += dy;
+      let xs = 0;
+      for (let p = 0; p < parents.length; p++) {
+        const j = i + parents[p] * DAY_SEC;
+        if (j < 1 || j > maxIdx) { ok = false; break; }
+        const dv = rawBuf[j * 2 + chIdx] - rawBuf[(j - 1) * 2 + chIdx];
+        if (Math.abs(dv) > 150) { ok = false; break; }
+        xs += dv;
+      }
+      if (!ok) break;
+      x += xs / parents.length;
+    }
+    x /= stepSec; y /= stepSec;
+    pN[b + 1] = pN[b] + (ok ? 1 : 0);
+    pX[b + 1] = pX[b] + (ok ? x : 0);
+    pY[b + 1] = pY[b] + (ok ? y : 0);
+    pXX[b + 1] = pXX[b] + (ok ? x * x : 0);
+    pYY[b + 1] = pYY[b] + (ok ? y * y : 0);
+    pXY[b + 1] = pXY[b] + (ok ? x * y : 0);
+  }
+
+  // Run multi-scale local Chow F-test under each physical gap-filler family once for the whole span:
+  // - 'scale': y = a * x  (Oct–Feb multipliers; a = sy / sx is 100% immune to Smooth attenuation bias)
+  // - 'drift': y = x + b  (Mar–Apr constant drift; b = (sy - sx) / n is likewise invariant to smoothing)
+  const runFamily = (family) => {
+    const fitRange = (L, R) => {
+      const n = pN[R] - pN[L];
+      if (n < 3) return { a: 1, b: 0, r: 0, sse: 0, n };
+      const sx = pX[R] - pX[L], sy = pY[R] - pY[L];
+      const sxx = pXX[R] - pXX[L], syy = pYY[R] - pYY[L], sxy = pXY[R] - pXY[L];
+      const mx = sx / n, my = sy / n;
+      const vx = sxx - n * mx * mx, vy = syy - n * my * my, cov = sxy - n * mx * my;
+      const r = (vx > 1e-4 && vy > 1e-4) ? cov / Math.sqrt(vx * vy) : 0;
+      if (family === 'drift') {
+        const b = (sy - sx) / n;
+        const sse = Math.max(0, syy + sxx + n * b * b - 2 * sxy - 2 * b * sy + 2 * b * sx);
+        return { a: 1, b, r, sse, n };
+      }
+      const ratio = Math.abs(sx) > 0.1 * n ? (sy / sx) : 1;
+      const a = (isFinite(ratio) && ratio > 0.05 && ratio < 12) ? ratio : 1;
+      const sse = Math.max(0, syy + a * a * sxx - 2 * a * sxy);
+      return { a, b: 0, r, sse, n };
+    };
+
+    const score = new Float64Array(B);
+    const wins = [10, 24, 54]; // 100s, 4m, 9m local half-windows
+    for (let wi = 0; wi < wins.length; wi++) {
+      const W = wins[wi];
+      if (B < 2 * W + 2) continue;
+      for (let k = W; k <= B - W; k++) {
+        const fL = fitRange(k - W, k), fR = fitRange(k, k + W), fW = fitRange(k - W, k + W);
+        if (fL.n < 6 || fR.n < 6) continue;
+        const resid = fL.sse + fR.sse;
+        const gain = fW.sse - resid;
+        if (gain <= 0) continue;
+        const denom = Math.max(0.02, resid / Math.max(1, fW.n - 2));
+        const fStat = gain / denom;
+        if (fStat > score[k]) score[k] = fStat;
+      }
+    }
+
+    const cands = [];
+    const minSep = 9; // 90s minimum anchor spacing
+    for (let k = minSep; k <= B - minSep; k++) {
+      const v = score[k];
+      if (v < 10) continue;
+      let isPeak = true;
+      for (let j = Math.max(minSep, k - minSep); j <= Math.min(B - minSep, k + minSep); j++) {
+        if (score[j] > v) { isPeak = false; break; }
+      }
+      if (isPeak) cands.push(k);
+    }
+
+    const bounds = [0, ...cands, B];
+    const refineAll = () => {
+      for (let bi = 1; bi < bounds.length - 1; bi++) {
+        const prev = bounds[bi - 1], cur = bounds[bi], next = bounds[bi + 1];
+        const lo = Math.max(prev + 4, cur - 6), hi = Math.min(next - 4, cur + 6);
+        let bestK = cur, bestSSE = Infinity;
+        for (let k = lo; k <= hi; k++) {
+          const s = fitRange(prev, k).sse + fitRange(k, next).sse;
+          if (s < bestSSE) { bestSSE = s; bestK = k; }
+        }
+        bounds[bi] = bestK;
+      }
+    };
+    refineAll();
+
+    while (bounds.length > 2) {
+      let worstIdx = -1, worstEff = Infinity;
+      for (let bi = 1; bi < bounds.length - 1; bi++) {
+        const prev = bounds[bi - 1], cur = bounds[bi], next = bounds[bi + 1];
+        const fL = fitRange(prev, cur), fR = fitRange(cur, next), fW = fitRange(prev, next);
+        const resid = fL.sse + fR.sse;
+        const gain = Math.max(0, fW.sse - resid);
+        const denom = Math.max(0.02, resid / Math.max(1, fW.n - 2));
+        const fStat = gain / denom;
+        const smallDiff = family === 'scale' ? Math.abs(fR.a - fL.a) < 0.08 : Math.abs(fR.b - fL.b) < 0.20;
+        const edgeSliver = (bi === 1 && cur - prev < 8) || (bi === bounds.length - 2 && next - cur < 8);
+        const eff = edgeSliver ? fStat * 0.1 : smallDiff ? fStat * 0.25 : fStat;
+        if (eff < worstEff) { worstEff = eff; worstIdx = bi; }
+      }
+      if (worstEff < 15) {
+        bounds.splice(worstIdx, 1);
+        refineAll();
+      } else break;
+    }
+
+    let totSSE = 0, totN = 0, rWeighted = 0;
+    const rawSegs = [];
+    for (let k = 0; k < bounds.length - 1; k++) {
+      const f = fitRange(bounds[k], bounds[k + 1]);
+      totSSE += f.sse; totN += f.n; rWeighted += f.r * f.n;
+      rawSegs.push({ bL: bounds[k], bR: bounds[k + 1], a: f.a, b: f.b, r: f.r });
+    }
+    const bic = totN * Math.log(Math.max(1e-4, totSSE / Math.max(1, totN))) + rawSegs.length * Math.log(Math.max(2, totN)) * 3;
+    return { family, bounds, rawSegs, bic, r: totN ? rWeighted / totN : 0 };
+  };
+
+  const resS = runFamily('scale');
+  const resD = runFamily('drift');
+  const best = resD.bic < resS.bic ? resD : resS;
+
+  // Refine each interior 10s boundary to exact second within +-12s
+  const secBounds = best.bounds.map((bk, idx) => idx === best.bounds.length - 1 ? iSpanE : iSpanS + bk * stepSec);
+  for (let bi = 1; bi < secBounds.length - 1; bi++) {
+    const sgL = best.rawSegs[bi - 1], sgR = best.rawSegs[bi];
+    const iBase = Math.max(secBounds[bi - 1] + 15, secBounds[bi] - 12);
+    const iHi = Math.min(secBounds[bi + 1] - 15, secBounds[bi] + 12);
+    const len = iHi - iBase;
+    if (len < 4) continue;
+    let bestI = secBounds[bi], bestErr = Infinity;
+    for (let sp = 0; sp <= len; sp++) {
+      let err = 0;
+      for (let s = 0; s < len; s++) {
+        const i = iBase + s;
+        const y = rawBuf[i * 2 + chIdx] - rawBuf[(i - 1) * 2 + chIdx];
+        if (Math.abs(y) > 150) continue;
+        let xs = 0, bad = false;
+        for (let p = 0; p < parents.length; p++) {
+          const j = i + parents[p] * DAY_SEC;
+          if (j < 1 || j > maxIdx) { bad = true; break; }
+          const v = rawBuf[j * 2 + chIdx] - rawBuf[(j - 1) * 2 + chIdx];
+          if (Math.abs(v) > 150) { bad = true; break; }
+          xs += v;
+        }
+        if (bad) continue;
+        const x = xs / parents.length;
+        const pred = s < sp ? (sgL.a * x + sgL.b) : (sgR.a * x + sgR.b);
+        err += (y - pred) ** 2;
+      }
+      if (err < bestErr) { bestErr = err; bestI = iBase + sp; }
+    }
+    secBounds[bi] = bestI;
+  }
+
+  const segs = best.rawSegs.map((sg, k) => {
+    const s = secBounds[k], e = secBounds[k + 1];
+    return { s, e, sMs: REAL_DATA_START_MS + s * 1000, eMs: REAL_DATA_START_MS + e * 1000, a: sg.a, b: sg.b, r: sg.r };
+  });
+  const rWeighted = best.r, nWeighted = 1;
+
+  // Precompute ONE fixed audit-free predicted & actual cumulative pair across [iSpanS - 4200, iSpanE + 600]
+  // (covers up to 1hr lookback + 10m wings cleanly, 100% invariant to viewport panning/zooming).
+  const iCumS = Math.max(1, iSpanS - 4200);
+  const iCumE = Math.min(maxIdx, iSpanE + 600);
+  const cumLen = iCumE - iCumS + 1;
+  const predCum = new Float64Array(cumLen + 1);
+  const actCum = new Float64Array(cumLen + 1);
+  let sgIdx = 0;
+  for (let k = 0; k < cumLen; k++) {
+    const i = iCumS + k;
+    while (sgIdx + 1 < segs.length && i >= segs[sgIdx + 1].s) sgIdx++;
+    const sg = segs[sgIdx];
+    const y = rawBuf[i * 2 + chIdx] - rawBuf[(i - 1) * 2 + chIdx];
+    const yClean = Math.abs(y) <= 150 ? y : 0;
+    let xs = 0, bad = false;
+    for (let p = 0; p < parents.length; p++) {
+      const j = i + parents[p] * DAY_SEC;
+      if (j < 1 || j > maxIdx) { bad = true; break; }
+      const v = rawBuf[j * 2 + chIdx] - rawBuf[(j - 1) * 2 + chIdx];
+      if (Math.abs(v) > 150) { bad = true; break; }
+      xs += v;
+    }
+    const pred1 = bad ? yClean : (sg.a * (xs / parents.length) + sg.b);
+    predCum[k + 1] = predCum[k] + pred1;
+    actCum[k + 1] = actCum[k] + yClean;
+  }
+
+  const model = { segs, predCum, actCum, iCumS, iCumE, cumLen, r: nWeighted ? rWeighted / nWeighted : 0 };
+  _estFitModelCache.set(key, model);
+  return model;
+}
+
+// Evaluates cached piecewise-constant anchor models across [t0, t1] for gain charts & ChartExplorer.
+// Panning/zooming only slices the fixed cached predCum array — zero warping, zero recomputation.
+function computeEstFitGain(ch, t0, t1, lbMs, perMinDiv, stripAudits, opts = {}) {
+  if (!_getEstRawBuf() || DATA_100M || t1 <= t0) return [];
+  const spans = estRawSpansInRange(t0, t1, ch).filter(sp => sp[2] !== 'hourly');
+  if (!spans.length) return [];
+  const lbSec = Math.max(1, Math.round(lbMs / 1000));
+  const div = perMinDiv > 1 ? perMinDiv : 1;
+  const sampleTs = Array.isArray(opts.sampleTs) ? opts.sampleTs : null;
+  const exactEverySec = !!opts.exactEverySec;
+  const maxPts = opts.maxPts || 300;
+  if (lbSec > 3600) return []; // 24hr gain lookback exceeds cached 1hr prefix padding
+
+  const out = [];
+  for (let si = 0; si < spans.length; si++) {
+    const sp = spans[si];
+    const spanS = sp[0], spanE = sp[1], kind = sp[2], parents = _estParents(sp);
+    if (spanE - spanS < lbMs * 1.1) continue;
+    const model = _getEstSpanModel(ch, spanS, spanE, parents);
+    if (!model) continue;
+
+    // Fixed wing padding (independent of viewport width so wings don't jump while zooming!)
+    const pad = Math.min((spanE - spanS) * 0.25, 10 * 60000);
+    const prevEnd = si > 0 ? spans[si - 1][1] : -Infinity;
+    const nextStart = si + 1 < spans.length ? spans[si + 1][0] : Infinity;
+    const drawS = Math.max(t0, prevEnd, spanS - pad);
+    const drawE = Math.min(t1, nextStart, spanE + pad);
+    if (drawE <= drawS) continue;
+
+    const tsList = [];
+    if (sampleTs && sampleTs.length) {
+      for (let k = 0; k < sampleTs.length; k++) {
+        const t = sampleTs[k];
+        if (t >= drawS && t <= drawE) tsList.push(t);
+      }
+    } else if (exactEverySec && (drawE - drawS) <= 12 * HOUR_MS) {
+      const s0 = Math.ceil(drawS / 1000) * 1000;
+      for (let t = s0; t <= drawE; t += 1000) tsList.push(t);
+    } else {
+      const stepMs = Math.max(1000, Math.round((t1 - t0) / maxPts / 1000) * 1000);
+      const s0 = Math.ceil(drawS / stepMs) * stepMs;
+      for (let t = s0; t <= drawE; t += stepMs) tsList.push(t);
+    }
+
+    const { predCum, actCum, iCumS, cumLen, segs, r: r1s } = model;
+    const inPts = [], prePts = [], postPts = [];
+    let rn = 0, rsx = 0, rsy = 0, rsxx = 0, rsyy = 0, rsxy = 0;
+    for (let k = 0; k < tsList.length; k++) {
+      const t = tsList[k];
+      const i1 = Math.floor((t - REAL_DATA_START_MS) / 1000);
+      const k1 = i1 - iCumS + 1;
+      const k0 = k1 - lbSec;
+      if (k0 < 0 || k1 > cumLen) continue;
+      const v = (predCum[k1] - predCum[k0]) / div;
+      if (t < spanS) prePts.push([t, v]);
+      else if (t > spanE) postPts.push([t, v]);
+      else {
+        inPts.push([t, v]);
+        const av = (actCum[k1] - actCum[k0]) / div;
+        rn++; rsx += v; rsy += av; rsxx += v * v; rsyy += av * av; rsxy += v * av;
+      }
+    }
+    if (prePts.length && inPts.length) prePts.push(inPts[0]);
+    if (postPts.length && inPts.length) postPts.unshift(inPts[inPts.length - 1]);
+    // Compute plotted-curve correlation so the badge always reflects the curves on screen
+    let r = r1s;
+    if (rn >= 12) {
+      const rmx = rsx / rn, rmy = rsy / rn;
+      const rvx = rsxx - rn * rmx * rmx, rvy = rsyy - rn * rmy * rmy, rcov = rsxy - rn * rmx * rmy;
+      if (rvx > 1e-6 && rvy > 1e-6) r = Math.max(-1, Math.min(1, rcov / Math.sqrt(rvx * rvy)));
+    }
+    // Visible segments (for anchor markers and exact segment multiplier badges)
+    const visSegs = segs.filter(sg => sg.eMs > t0 && sg.sMs < t1);
+    const mult = visSegs.length === 1 ? visSegs[0].a : null;
+    if (inPts.length >= 2) out.push({ kind, parents, r, mult, segs: visSegs, spanS, spanE, inPts, prePts, postPts });
+  }
+  return out;
+}
+
+// Reconstructs cumulative subscriber counts over each estimated span by integrating the
+// neighbor-average trajectory anchored to the span's exact start & end counts.
+function computeEstFitSubs(ch, t0, t1, maxPts = 140) {
+  const rawBuf = _getEstRawBuf();
+  if (!rawBuf || DATA_100M || t1 <= t0) return [];
+  const spans = estRawSpansInRange(t0, t1, ch).filter(sp => sp[2] !== 'hourly');
+  if (!spans.length) return [];
+  const chIdx = ch === 'pdp' ? 0 : 1;
+  const maxIdx = Math.min(REAL_DATA_PAIR_COUNT - 1, (rawBuf.length >> 1) - 1);
+  const valAt = (t) => {
+    const i = Math.floor((t - REAL_DATA_START_MS) / 1000);
+    return (i >= 0 && i <= maxIdx) ? rawBuf[i * 2 + chIdx] : null;
+  };
+  const avgValAt = (t, parents) => {
+    let sum = 0;
+    for (let k = 0; k < parents.length; k++) {
+      const v = valAt(t + parents[k] * DAY_MS);
+      if (v == null) return null;
+      sum += v;
+    }
+    return sum / parents.length;
+  };
+  const out = [];
+  for (const sp of spans) {
+    const spanS = sp[0], spanE = sp[1], kind = sp[2], parents = _estParents(sp);
+    const y0 = valAt(spanS), y1 = valAt(spanE);
+    const x0 = avgValAt(spanS, parents), x1 = avgValAt(spanE, parents);
+    if (y0 == null || y1 == null || x0 == null || x1 == null) continue;
+    const totalDrift = (y1 - y0) - (x1 - x0);
+    const drawS = Math.max(t0, spanS), drawE = Math.min(t1, spanE);
+    if (drawE <= drawS) continue;
+    const n = Math.min(maxPts, Math.max(12, Math.round((drawE - drawS) / Math.max(1000, (t1 - t0) / maxPts))));
+    const inPts = [];
+    for (let k = 0; k <= n; k++) {
+      const t = drawS + (drawE - drawS) * (k / n);
+      const xt = avgValAt(t, parents);
+      if (xt == null) continue;
+      const frac = (t - spanS) / (spanE - spanS);
+      inPts.push([t, y0 + (xt - x0) + totalDrift * frac]);
+    }
+    if (inPts.length >= 2) out.push({ kind, parents, r: null, spanS, spanE, inPts, prePts: [], postPts: [] });
+  }
+  return out;
+}
+const fmtEstTag = (kind, showMethod) => !kind ? null : (showMethod ? `(estimated · ${kind})` : '(estimated)');
 // SocialBlade / FlareTV channel daily counts ([labelMs, value]; each value is the
 // labelled day's 23:00 ET snapshot). AltScen: real snapshots up to the last one before
 // ALT_START_MS, then the Alt Scenario series shifted by (alt - real) at that snapshot,
@@ -1311,17 +1767,20 @@ function excessAt(t) {
   return { pdp: _exVal(idx, 0), ts: _exVal(idx, 1) };
 }
 
-// Secondary buffer: always the raw (unsmoothed) binary, loaded on demand for delta chart.
+// Secondary buffer: always the raw (unsmoothed) binary, loaded on demand for delta chart & Est Fit.
 let _rawAltBuf = null;
 let _rawAltLoading = false;
+let _rawAltCbs = [];
 function _loadRawAlt(onDone) {
-  if (_rawAltLoading) return;
   if (_rawAltBuf) { onDone?.(); return; }
+  if (onDone) _rawAltCbs.push(onDone);
+  if (_rawAltLoading) return;
   _rawAltLoading = true;
+  const flush = () => { _rawAltLoading = false; const cbs = _rawAltCbs; _rawAltCbs = []; cbs.forEach(fn => fn()); };
   fetch('/data/every_second_counts_pvt_u32le.raw.bin')
-    .then(r => r.arrayBuffer())
-    .then(ab => { _rawAltBuf = new Uint32Array(ab); _rawAltLoading = false; onDone?.(); })
-    .catch(() => { _rawAltLoading = false; onDone?.(); });
+    .then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); })
+    .then(ab => { _rawAltBuf = new Uint32Array(ab); flush(); })
+    .catch(flush);
 }
 function rawAltAt(t) {
   if (!_rawAltBuf || DATA_100M) return null;   // the raw file is on the real timeline
@@ -4763,6 +5222,111 @@ const DASH_TICK_FONT = { fontSize: 10, fontFamily: "Inter,Roboto,system-ui,sans-
 // Customized layers are stable components passed as elements (recharts clones them with the
 // axis maps): an inline arrow would be a new component type each render and remount its DOM.
 // Own props use names recharts doesn't spread over them (chart props + state, e.g. `id`).
+// Dev-only estimated-data background highlight layer for Dashboard Recharts charts.
+// Full-height vertical bands: blue = PDP only, red = TS only, purple = both channels estimated.
+const dashEstBg = (enabled, t0, t1, chans, showMethod) => {
+  if (!enabled || t0 == null || t1 == null || t1 <= t0) return null;
+  return <Customized key="estbg" component={<DashEstLayer estT0={t0} estT1={t1} estChans={chans} estMethod={showMethod}/>}/>;
+};
+const DashEstLayer = ({ estT0: t0, estT1: t1, estChans: chans, estMethod: showMethod, xAxisMap, yAxisMap }) => {
+  const xs = Object.values(xAxisMap)[0]?.scale, ys = Object.values(yAxisMap)[0]?.scale;
+  if (!xs || !ys) return null;
+  const [x0, x1] = xs.range(), [ya, yb] = ys.range();
+  const yt = Math.min(ya, yb), y1 = Math.max(ya, yb), h = y1 - yt;
+  if (![x0, x1, yt, y1].every(isFinite) || h <= 0) return null;
+  const merged = estMergedBands(t0, t1, chans);
+  if (!merged.length) return null;
+  const bands = [];
+  for (let i = 0; i < merged.length; i++) {
+    const b = merged[i];
+    const lx = Math.max(x0, xs(b.s)), rx = Math.min(x1, xs(b.e));
+    const bw = rx - lx;
+    if (bw < 0.75) continue;
+    bands.push(
+      <g key={`eb-${i}`}>
+        <rect x={lx} y={yt} width={bw} height={h} fill={b.fill}/>
+        <rect x={lx} y={yt} width={bw} height={2} fill={b.bar}/>
+        {showMethod && bw >= Math.max(42, b.label.length * 5.8 + 8) && (
+          <text x={lx + 3} y={yt + 11} fill={b.txt} fontSize={9} fontFamily="Inter,Roboto,system-ui,sans-serif" fontWeight={600}>{b.label}</text>
+        )}
+      </g>
+    );
+  }
+  return bands.length ? <g style={{ pointerEvents: 'none' }}>{bands}</g> : null;
+};
+
+// Dev-only visual verification overlay: plots the actual reconstructed neighbor-average
+// curve (4d-avg, 2d-avg, etc.) directly over Dashboard charts so the user can visually
+// confirm that estimated spans match their parent days (and diverge outside the span).
+const dashEstFit = (enabled, mode, t0, t1, chans, opts = {}) => {
+  if (!enabled || t0 == null || t1 == null || t1 <= t0) return null;
+  return <Customized key="estfit" component={<DashEstFitLayer fitMode={mode} fitT0={t0} fitT1={t1} fitChans={chans} fitOpts={opts}/>}/>;
+};
+const DashEstFitLayer = ({ fitMode: mode, fitT0: t0, fitT1: t1, fitChans: chans, fitOpts: opts, xAxisMap, yAxisMap }) => {
+  const uid = React.useId();
+  const xs = Object.values(xAxisMap)[0]?.scale, ys = Object.values(yAxisMap)[0]?.scale;
+  if (!xs || !ys) return null;
+  const [x0, x1] = xs.range(), [ya, yb] = ys.range();
+  const yt = Math.min(ya, yb), y1 = Math.max(ya, yb), w = x1 - x0, h = y1 - yt;
+  if (![x0, x1, yt, y1].every(isFinite) || w <= 0 || h <= 0) return null;
+  const toPath = (pts) => {
+    if (!pts || pts.length < 2) return '';
+    let d = '';
+    for (let i = 0; i < pts.length; i++) {
+      const px = xs(pts[i][0]), py = ys(pts[i][1]);
+      if (!isFinite(px) || !isFinite(py)) continue;
+      d += (d ? 'L' : 'M') + px.toFixed(1) + ',' + py.toFixed(1);
+    }
+    return d;
+  };
+  const clipId = `ef-${uid.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const elems = [];
+  const badges = [];
+  chans.forEach((ch) => {
+    const color = ch === 'pdp' ? '#fde047' : '#5eead4';
+    const curves = mode === 'gain'
+      ? computeEstFitGain(ch, t0, t1, opts.lbMs || 60000, opts.perMinDiv || 1, !!opts.stripAudits, { sampleTs: opts.sampleTs, maxPts: Math.max(200, Math.round(w)) })
+      : computeEstFitSubs(ch, t0, t1);
+    let best = null;
+    curves.forEach((c, ci) => {
+      const dIn = toPath(c.inPts), dPre = toPath(c.prePts), dPost = toPath(c.postPts);
+      if (dPre) elems.push(<path key={`${ch}-pre-${ci}`} d={dPre} fill="none" stroke={color} strokeWidth={1.2} strokeDasharray="2 3" strokeOpacity={0.45}/>);
+      if (dPost) elems.push(<path key={`${ch}-post-${ci}`} d={dPost} fill="none" stroke={color} strokeWidth={1.2} strokeDasharray="2 3" strokeOpacity={0.45}/>);
+      if (dIn) elems.push(<path key={`${ch}-in-${ci}`} d={dIn} fill="none" stroke={color} strokeWidth={1.6} strokeDasharray="4 3" strokeOpacity={0.92}/>);
+      // Draw subtle anchor boundary ticks when a span has multiple multiplier segments
+      if (c.segs && c.segs.length > 1) {
+        c.segs.forEach((sg, si) => {
+          if (si > 0 && sg.sMs > t0 && sg.sMs < t1) {
+            const ax = xs(sg.sMs);
+            if (isFinite(ax)) elems.push(<line key={`${ch}-anc-${ci}-${si}`} x1={ax} x2={ax} y1={yt} y2={y1} stroke={color} strokeWidth={1} strokeDasharray="2 3" strokeOpacity={0.35}/>);
+          }
+        });
+      }
+      const visDur = Math.min(c.spanE, t1) - Math.max(c.spanS, t0);
+      if (!best || visDur > best.visDur) best = { ...c, visDur };
+    });
+    if (best) {
+      const mStr = best.mult != null ? ` ${best.mult.toFixed(best.mult >= 2 ? 1 : 2)}x` : '';
+      const tag = `${ch === 'pdp' ? 'PDP' : 'TS'} ${best.kind}${mStr}` + (best.r != null ? ` r=${best.r.toFixed(2)}` : '');
+      badges.push({ ch, color, tag });
+    }
+  });
+  if (!elems.length) return null;
+  return (
+    <g style={{ pointerEvents: 'none' }}>
+      <defs><clipPath id={clipId}><rect x={x0} y={yt} width={w} height={h}/></clipPath></defs>
+      <g clipPath={`url(#${clipId})`}>{elems}</g>
+      {badges.map((b, bi) => (
+        <g key={`b-${b.ch}`} transform={`translate(${x1 - 4}, ${yt + 11 + bi * 12})`}>
+          <text textAnchor="end" fill={b.color} fontSize={9.5} fontWeight={600} fontFamily="Inter,Roboto,system-ui,sans-serif" style={{ textShadow: '0 1px 2px #000' }}>
+            --- {b.tag}
+          </text>
+        </g>
+      ))}
+    </g>
+  );
+};
+
 const dashAxes = (id, d) => <Customized key="axes" component={<DashAxesLayer axId={id} axColors={d}/>}/>;
 const DashAxesLayer = ({ axId: id, axColors: d, xAxisMap, yAxisMap }) => {
     const xs = Object.values(xAxisMap)[0]?.scale, ys = Object.values(yAxisMap)[0]?.scale;
@@ -5092,7 +5656,7 @@ const _auditRows = (list, d) => [
 
 // Interactive whole-dataset chart: wheel zooms around the cursor, drag pans, double-click resets.
 const EXP_AUDIT_MARK_MAX_MS = 7 * 24 * 3600000;
-const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, charts, chartKey, onPickChart }) => {
+const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, charts, chartKey, onPickChart, estCharts = false, estMethod = false, estFit = false }) => {
   const d = dc || DC;
   const wrapRef = useRef(null), canvasRef = useRef(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -5301,6 +5865,25 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
 
     ctx.save();
     ctx.beginPath(); ctx.rect(EXP_PAD.l, EXP_PAD.t, pw, ph); ctx.clip();
+    if (estCharts) {
+      const eChans = spec.kind === "gap" ? ["pdp", "ts"] : chan === "pdp" ? ["pdp"] : chan === "ts" ? ["ts"] : ["pdp", "ts"];
+      const merged = estMergedBands(t0, t1, eChans);
+      for (let i = 0; i < merged.length; i++) {
+        const b = merged[i];
+        const lx = Math.max(EXP_PAD.l, X(b.s)), rx = Math.min(EXP_PAD.l + pw, X(b.e));
+        const bw = rx - lx;
+        if (bw < 0.75) continue;
+        ctx.fillStyle = b.fill; ctx.fillRect(lx, EXP_PAD.t, bw, ph);
+        ctx.fillStyle = b.bar;  ctx.fillRect(lx, EXP_PAD.t, bw, 2);
+        if (estMethod && bw >= Math.max(44, b.label.length * 6.4 + 10)) {
+          ctx.fillStyle = b.txt;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "top";
+          ctx.font = "600 10px Inter, Roboto, system-ui, sans-serif";
+          ctx.fillText(b.label, lx + 4, EXP_PAD.t + 4);
+        }
+      }
+    }
     if (geo && !geo.loading) {
       ctx.globalCompositeOperation = "screen";
       ctx.lineJoin = "round";
@@ -5332,6 +5915,77 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
         ctx.stroke();
       });
       ctx.globalCompositeOperation = "source-over";
+    }
+    if (estFit && !spec.excess && (spec.kind === "gain" || spec.kind === "subs")) {
+      const fChans = chan === "pdp" ? ["pdp"] : chan === "ts" ? ["ts"] : ["pdp", "ts"];
+      const lbMsExp = Math.max(1000, (spec.lbSec || 60) * 1000);
+      const perMinDivExp = (spec.kind === "gain" && spec.perMin && (spec.lbSec || 0) > 60) ? (spec.lbSec / 60) : 1;
+      const drawPoly = (pts, color, width, dash, alpha) => {
+        if (!pts || pts.length < 2) return;
+        ctx.save();
+        ctx.strokeStyle = color; ctx.lineWidth = width; ctx.globalAlpha = alpha;
+        ctx.setLineDash(dash);
+        ctx.beginPath();
+        let pen = false;
+        for (let k = 0; k < pts.length; k++) {
+          const px = X(pts[k][0]), py = Y(pts[k][1]);
+          if (!isFinite(px) || !isFinite(py)) { pen = false; continue; }
+          if (pen) ctx.lineTo(px, py); else { ctx.moveTo(px, py); pen = true; }
+        }
+        ctx.stroke();
+        ctx.restore();
+      };
+      let badgeRow = 0;
+      fChans.forEach((ch) => {
+        const color = ch === "pdp" ? "#fde047" : "#5eead4";
+        const curves = spec.kind === "gain"
+          ? computeEstFitGain(ch, t0, t1, lbMsExp, perMinDivExp, !!spec.strip, { exactEverySec: !!(geo && geo.raw), maxPts: Math.round(pw) })
+          : computeEstFitSubs(ch, t0, t1, Math.round(pw));
+        let best = null;
+        curves.forEach((c) => {
+          drawPoly(c.prePts, color, 1.3, [2, 4], 0.45);
+          drawPoly(c.postPts, color, 1.3, [2, 4], 0.45);
+          drawPoly(c.inPts, color, 1.8, [5, 4], 0.92);
+          // Mark detected interior anchor boundaries + per-segment multiplier labels in ChartExplorer
+          if (c.segs && c.segs.length > 1) {
+            const isPdp = ch === "pdp";
+            const yLbl = isPdp ? (EXP_PAD.t + 18) : (EXP_PAD.t + ph - 18);
+            const avgPx = (Math.min(EXP_PAD.l + pw, X(c.spanE)) - Math.max(EXP_PAD.l, X(c.spanS))) / c.segs.length;
+            const lineAlpha = avgPx >= 28 ? 0.38 : 0.18;
+            ctx.save();
+            ctx.font = "600 10px Inter, Roboto, system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = isPdp ? "top" : "bottom";
+            c.segs.forEach((sg, si) => {
+              if (si > 0 && sg.sMs > t0 && sg.sMs < t1) {
+                const ax = Math.round(X(sg.sMs)) + 0.5;
+                ctx.strokeStyle = color; ctx.globalAlpha = lineAlpha; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
+                ctx.beginPath(); ctx.moveTo(ax, EXP_PAD.t); ctx.lineTo(ax, EXP_PAD.t + ph); ctx.stroke();
+              }
+              const lx = Math.max(EXP_PAD.l, X(sg.sMs)), rx = Math.min(EXP_PAD.l + pw, X(sg.eMs));
+              const cxLbl = (lx + rx) / 2;
+              if (rx - lx >= 38 && (!isPdp || cxLbl < EXP_PAD.l + pw - 165)) {
+                ctx.fillStyle = color; ctx.globalAlpha = 0.85;
+                ctx.fillText(`${sg.a.toFixed(sg.a >= 2 ? 1 : 2)}x`, cxLbl, yLbl);
+              }
+            });
+            ctx.restore();
+          }
+          const visDur = Math.min(c.spanE, t1) - Math.max(c.spanS, t0);
+          if (!best || visDur > best.visDur) best = { ...c, visDur };
+        });
+        if (best) {
+          const mStr = best.mult != null ? ` ${best.mult.toFixed(best.mult >= 2 ? 1 : 2)}x` : "";
+          const lbl = `--- ${ch === "pdp" ? "PDP" : "TS"} ${best.kind}${mStr}` + (best.r != null ? ` r=${best.r.toFixed(2)}` : "");
+          ctx.save();
+          ctx.font = "600 11px Inter, Roboto, system-ui, sans-serif";
+          ctx.textAlign = "right"; ctx.textBaseline = "top";
+          ctx.fillStyle = color;
+          ctx.fillText(lbl, EXP_PAD.l + pw - 8, EXP_PAD.t + 8 + badgeRow * 15);
+          ctx.restore();
+          badgeRow++;
+        }
+      });
     }
     // Dotted audit lines only while zoomed in to <= EXP_AUDIT_MARK_MAX_MS (7 days) of view.
     if (auditMarks && t1 - t0 <= EXP_AUDIT_MARK_MAX_MS) {
@@ -5400,6 +6054,14 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
             {lines[i].name}: {v == null ? "—" : (spec.kind !== "subs" && v >= 0 ? "+" : "") + Math.round(v).toLocaleString()}
           </div>
         ))}
+        {(estCharts || estFit) && (() => {
+          const eChans = spec.kind === "gap" ? ["pdp", "ts"] : chan === "pdp" ? ["pdp"] : chan === "ts" ? ["ts"] : ["pdp", "ts"];
+          const rows = eChans.map(ch => {
+            const k = estMethodAt(hover.t, ch);
+            return k ? <div key={"est-"+ch} style={{ color: "#f59e0b", fontSize: 11, marginTop: 2 }}>{(ch === "pdp" ? "PDP" : "T-S") + " " + fmtEstTag(k, estMethod)}</div> : null;
+          }).filter(Boolean);
+          return rows.length ? rows : null;
+        })()}
         {_auditRows(hoverAudits, d)}
       </div>
     );
@@ -6013,7 +6675,7 @@ const CFG_CSS = `
 @starting-style { .cfg-panel:popover-open { opacity:0; translate:0 -6px; } }
 @media (prefers-reduced-motion: reduce) { .cfg-panel { translate:none; transition-duration:.01s; } @starting-style { .cfg-panel:popover-open { translate:none; } } }
 @supports (position-area: block-end span-inline-start) {
-  .cfg-panel { inset:auto; margin-block:8px; max-height:min(80dvh, 640px); position-area:block-end span-inline-start; position-try-fallbacks:flip-inline, flip-block; }
+  .cfg-panel { inset:auto; margin-block:8px; max-height:min(84dvh, 760px); position-area:block-end span-inline-start; position-try-fallbacks:flip-block, flip-inline, flip-block flip-inline; }
 }
 .cfg-head { display:flex; justify-content:space-between; align-items:center; font-size:15px; font-weight:600; color:#fff; }
 .cfg-close { background:none; border:0; color:#aab2c2; font:inherit; min-width:28px; min-height:28px; border-radius:6px; cursor:pointer; }
@@ -6040,6 +6702,20 @@ label.cfg-row:has(.cfg-switch:enabled) { cursor:pointer; }
 .cfg-choice input { position:absolute; inset:0; margin:0; opacity:0; pointer-events:none; }
 .cfg-panel :focus-visible, .cfg-choice label:has(:focus-visible) { outline:2px solid #9fcdff; outline-offset:-1px; }
 .cfg-panel .cfg-switch:focus-visible { outline-offset:2px; }
+.cfg-details { margin:12px 0 0; border-top:1px solid #232936; }
+.cfg-details > summary { list-style:none; display:flex; align-items:center; gap:6px; padding:10px 0 4px; cursor:pointer; font-size:11px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:#8fa3bd; user-select:none; }
+.cfg-details > summary::-webkit-details-marker { display:none; }
+.cfg-details > summary:hover { color:#d5e1f2; }
+.cfg-details > summary::before { content:""; inline-size:10px; block-size:10px; flex-shrink:0; background-color:currentColor; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.25L5 6.5L8 3.25' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center / contain; rotate:-90deg; }
+.cfg-details[open] > summary::before { rotate:0deg; }
+.cfg-details-badge { margin-left:auto; font-size:11px; font-weight:600; letter-spacing:0; text-transform:none; color:#7b8599; }
+.cfg-details-badge[data-on] { color:#9fcdff; }
+.cfg-details::details-content { interpolate-size:allow-keywords; overflow:clip; contain:layout; }
+.cfg-details:not([open])::details-content { block-size:0; }
+@media (prefers-reduced-motion: no-preference) {
+  .cfg-details > summary::before { transition:rotate .18s ease; }
+  .cfg-details::details-content { transition:block-size .2s ease, content-visibility .2s ease allow-discrete; }
+}
 `;
 // - PLAYBACK BAR -
 // Plain groups, not role="toolbar": Space and the arrow keys are the player's shortcuts here.
@@ -6342,6 +7018,14 @@ export default function SocialBladeLive() {
   // Dev mode (Shift+H) exists only when the app is served locally - never on the online site,
   // even if a saved 'pvt_devmode' flag is left over from before this check.
   const [devMode, setDevMode] = useState(() => { if (!DEV_MODE_ALLOWED) return false; try { return localStorage.getItem('pvt_devmode') === '1'; } catch { return false; } });
+  const [devEst, setDevEst] = useState(() => { try { return localStorage.getItem('pvt_dev_est') === '1'; } catch { return false; } });
+  const [devEstMethod, setDevEstMethod] = useState(() => { try { return localStorage.getItem('pvt_dev_est_method') === '1'; } catch { return false; } });
+  const [devEstCharts, setDevEstCharts] = useState(() => { try { return localStorage.getItem('pvt_dev_est_charts') === '1'; } catch { return false; } });
+  const [devEstFit, setDevEstFit] = useState(() => { try { return localStorage.getItem('pvt_dev_est_fit') === '1'; } catch { return false; } });
+  const toggleDevEst = () => setDevEst(v => { const n = !v; try { localStorage.setItem('pvt_dev_est', n ? '1' : '0'); } catch {} return n; });
+  const toggleDevEstMethod = () => setDevEstMethod(v => { const n = !v; try { localStorage.setItem('pvt_dev_est_method', n ? '1' : '0'); } catch {} return n; });
+  const toggleDevEstCharts = () => setDevEstCharts(v => { const n = !v; try { localStorage.setItem('pvt_dev_est_charts', n ? '1' : '0'); } catch {} return n; });
+  const toggleDevEstFit = () => setDevEstFit(v => { const n = !v; try { localStorage.setItem('pvt_dev_est_fit', n ? '1' : '0'); } catch {} return n; });
   // The real multiplier: drives playback and animations. Speed readouts use shownMult.
   // hiddenMult applies only in dev mode, where its field is shown.
   const mult = devMode ? shownMult * hiddenMult : shownMult;
@@ -6372,8 +7056,8 @@ export default function SocialBladeLive() {
   // STARTUP: resumes the saved position, or lands on Now at /live (see KEEP_STATE_ON_LOAD).
   const _keptPos = KEEP_STATE_ON_LOAD ? Math.max(0, Math.min(REAL_DATA_HOURS, _ss[_posKey()] ?? 0)) : null;
   const [pos, setPos] = useState(_keptPos ?? initNowPos);
-  const [menuOpen, setMenuOpen] = useState(() => _ss.menuOpen != null ? _ss.menuOpen : true);
-  const [barHidden, setBarHidden] = useState(() => KEEP_STATE_ON_LOAD ? (_ss.barHidden ?? true) : true); // STARTUP: always fully hidden
+  const [menuOpen, setMenuOpen] = useState(() => _urlHas('live') ? (_ss.menuOpen != null ? _ss.menuOpen : true) : true);
+  const [barHidden, setBarHidden] = useState(() => _urlHas('live')); // Outside /live, always show the playback bar on load/refresh
   // While the bar is hidden, mousing near the top edge shows a "Press H" hint.
   const [barHintVisible, setBarHintVisible] = useState(false);
   useEffect(() => {
@@ -6673,9 +7357,9 @@ export default function SocialBladeLive() {
 
   // Load raw alt buffer on demand for delta chart.
   useEffect(() => {
-    if (!dashRawDelta) return;
+    if (!dashRawDelta && !(devEstFit && !rawMode)) return;
     _loadRawAlt(() => setRawAltReady(!!_rawAltBuf));
-  }, [dashRawDelta]);
+  }, [dashRawDelta, devEstFit, rawMode]);
 
 
   const [rtDisplay, setRtDisplay] = useState({ pt:null, tt:null, sb:null, ftv:null, gap:null });
@@ -8505,7 +9189,7 @@ export default function SocialBladeLive() {
         title: expDispTitle(explorer) }} curTime={curTime}
         charts={expCharts} chartKey={_expChartKey(explorer)} onPickChart={pickExplorerChart} ready={exChartsOn ? excessReady : realDataReady} onClose={closeExplorer}
         onSeek={(ts) => { const p = tsToPos(Math.max(REAL_DATA_START_MS, Math.min(REAL_DATA_END_MS, ts))); setPos(p); posRef.current = p; dispatch({type:"STOP"}); clearRT(); dispatch({type:"BUMP_SEEK"}); }}
-        dc={eDC} dev={devMode} chan={dashChanFilter}/>
+        dc={eDC} dev={devMode} chan={dashChanFilter} estCharts={devEstCharts} estMethod={devEstMethod} estFit={devEstFit} estRawReady={rawMode || rawAltReady}/>
     </DashExpandOverlay>,
     document.body);
 
@@ -8670,6 +9354,7 @@ export default function SocialBladeLive() {
         ) : (
         <ResponsiveContainer width="100%" height={h}>
           <LineChart data={gdLive} margin={{top:4,right:70,bottom:0,left:0}}>
+            {dashEstBg(devEstCharts, tMin, tAx, dashChanFilter==='pdp'?['pdp']:dashChanFilter==='ts'?['ts']:['pdp','ts'], devEstMethod)}
             {dashAxes(`gain${dashLayout}:${effectiveCi}:${dashGainPerMin}`, eDC)}
             <XAxis dataKey="t" type="number" domain={xDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
             {dashEvents && chartEventLines(tMin, tAx)}
@@ -8679,6 +9364,7 @@ export default function SocialBladeLive() {
             <ReferenceLine y={0} stroke="#5a5f72" strokeWidth={1}/>
             {dashChanFilter!=='ts'  && <Line type="monotone" dataKey={cfg.lineA.key} stroke={cfg.lineA.color} strokeWidth={1.8} dot={false} name={cfg.lineA.name} isAnimationActive={false} style={{mixBlendMode:"screen"}}/>}
             {dashChanFilter!=='pdp' && <Line type="monotone" dataKey={cfg.lineB.key} stroke={cfg.lineB.color} strokeWidth={1.8} dot={false} name={cfg.lineB.name} isAnimationActive={false} style={{mixBlendMode:"screen"}}/>}
+            {dashEstFit(devEstFit && !exChartsOn, 'gain', tMin, tAx, dashChanFilter==='pdp'?['pdp']:dashChanFilter==='ts'?['ts']:['pdp','ts'], { lbMs, perMinDiv: (dashGainPerMin && lbMins > 1) ? lbMins : 1, stripAudits: !!auditChans, sampleTs: gdLive.map(p => p.t) })}
             {endDots(gdLive, tAx, [...(dashChanFilter!=='ts'?[{key:cfg.lineA.key,color:cfg.lineA.color,exact:lineLabel?null:_exGainA}]:[]),...(dashChanFilter!=='pdp'?[{key:cfg.lineB.key,color:cfg.lineB.color,exact:lineLabel?null:_exGainB}]:[])])}
           </LineChart>
         </ResponsiveContainer>
@@ -8720,6 +9406,7 @@ export default function SocialBladeLive() {
       <DashChartCard title={(cfg.viewPrefix || "") + gapLabel} extra={extraControls} dc={eDC} onExpand={openExplorer({ kind: "gap", title: "Subscriber Gap", t0: tMin, t1: curTime })}>
         <ResponsiveContainer width="100%" height={h}>
           <LineChart data={gd} margin={{top:4,right:70,bottom:0,left:0}}>
+            {dashEstBg(devEstCharts, tMin, tAx, ['pdp','ts'], devEstMethod)}
             {dashAxes(`gap${dashLayout}:${ci}`, eDC)}
             <XAxis dataKey="t" type="number" domain={xDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
             {dashEvents && chartEventLines(tMin, tAx)}
@@ -8764,6 +9451,7 @@ export default function SocialBladeLive() {
       <DashChartCard title={title} dc={eDC}>
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{top:4,right:70,bottom:0,left:0}}>
+            {dashEstBg(devEstCharts, tMin, curTime, ['pdp','ts'], devEstMethod)}
             {dashAxes("delta", eDC)}
             <XAxis dataKey="t" type="number" domain={[tMin, curTime]} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={dom} allowDataOverflow/>
@@ -8810,7 +9498,7 @@ export default function SocialBladeLive() {
     <div className="dash-chan" style={{"--chan":chan.color}}>
       {dashChanHead(chan, leading)}
       <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
-      <div className="dash-chan-subs">{subsLabel}</div>
+      <div className="dash-chan-subs">{subsLabel}{chan.estTag && <span className="dash-est-tag">{chan.estTag}</span>}</div>
       {showRates && <div className="dash-rates">
         {[0,1,2].map(i=><DashRateDisplay key={i} label={chan.rateLabels[i]} value={chan.rates[i]} color={chan.color} rt={isRTMode} duration={dur} seekToken={seekToken}/>)}
         <div className="dash-rate dash-rate-audit"><div>Audit</div><div>{dashAuditValue(chan.lastAudit)}</div></div>
@@ -8837,7 +9525,7 @@ export default function SocialBladeLive() {
         <div className="dash-def-audit"><span>Audit:</span> {dashAuditValue(chan.lastAudit)}</div>
       </div>, DASH_DEF_STYLE === "bg")}
       <div className={"sub-count dash-count" + (Math.round(chan.display) >= 1e8 ? " dash-count-9" : "")}>{dashRenderCounter(chan.display)}</div>
-      <div className="dash-chan-subs">{subsLabel}</div>
+      <div className="dash-chan-subs">{subsLabel}{chan.estTag && <span className="dash-est-tag">{chan.estTag}</span>}</div>
     </div>
   );
   const dashGapColor = (gap, leadingIsA) => gap != null ? (leadingIsA ? "rgba(160,200,255,1)" : "rgba(255,160,160,1)") : eDC.DIM;
@@ -9081,7 +9769,7 @@ export default function SocialBladeLive() {
         {localClock && <div className="dash-alt2-local-tz">{localClock}</div>}
       </div>
       <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
-      <div className="dash-chan-subs">{subsLabel}</div>
+      <div className="dash-chan-subs">{subsLabel}{chan.estTag && <span className="dash-est-tag">{chan.estTag}</span>}</div>
       {showRates && <div className="dash-rates dash-alt2-rates">
         {[0,1,2].map(i=>(
           <div key={i} className="dash-rate">
@@ -9259,6 +9947,7 @@ export default function SocialBladeLive() {
       <DashChartCard title={cfg.totalTitle} dc={eDC} onExpand={openExplorer({ kind: "subs", title: "Total Subscribers", t0: totTMin, t1: curTime })}>
         <ResponsiveContainer width="100%" height={h}>
           <LineChart data={totalData} margin={{top:4,right:70,bottom:0,left:0}}>
+            {dashEstBg(devEstCharts, totTMin, curTime, dashChanFilter==='pdp'?['pdp']:dashChanFilter==='ts'?['ts']:['pdp','ts'], devEstMethod)}
             {dashAxes("total", eDC)}
             <XAxis dataKey="t" type="number" domain={totXDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
             {dashEvents && chartEventLines(totTMin, curTime)}
@@ -9266,6 +9955,7 @@ export default function SocialBladeLive() {
             {!isRTMode && <Tooltip content={<DashTooltip fmtMode={cfg.totalFmt||"subs"} dc={eDC} {...dashAuditTip(cfg.totalData, totTMin)}/>}/>}
             {dashChanFilter!=='ts'  && <Line type="monotone" dataKey={cfg.totalLineA.key} stroke={cfg.totalLineA.color} strokeWidth={2} dot={false} name={cfg.totalLineA.name} isAnimationActive={false} style={{mixBlendMode:"screen"}}/>}
             {dashChanFilter!=='pdp' && <Line type="monotone" dataKey={cfg.totalLineB.key} stroke={cfg.totalLineB.color} strokeWidth={2} dot={false} name={cfg.totalLineB.name} isAnimationActive={false} style={{mixBlendMode:"screen"}}/>}
+            {dashEstFit(devEstFit && !exChartsOn, 'subs', totTMin, curTime, dashChanFilter==='pdp'?['pdp']:dashChanFilter==='ts'?['ts']:['pdp','ts'])}
             {endDots(totalData, curTime, [...(dashChanFilter!=='ts'?[{key:cfg.totalLineA.key,color:cfg.totalLineA.color,fmtMode:cfg.totalFmt||'subs',exact:cfg.exactA}]:[]),...(dashChanFilter!=='pdp'?[{key:cfg.totalLineB.key,color:cfg.totalLineB.color,fmtMode:cfg.totalFmt||'subs',exact:cfg.exactB}]:[])])}
           </LineChart>
         </ResponsiveContainer>
@@ -9275,6 +9965,7 @@ export default function SocialBladeLive() {
       <DashChartCard title={cfg.gapTitle} dc={eDC} onExpand={openExplorer({ kind: "gap", title: "Subscriber Gap", t0: totTMin, t1: curTime })}>
         <ResponsiveContainer width="100%" height={h}>
           <LineChart data={totalData} margin={{top:4,right:70,bottom:0,left:0}}>
+            {dashEstBg(devEstCharts, totTMin, curTime, ['pdp','ts'], devEstMethod)}
             {dashAxes("totalGap", eDC)}
             <XAxis dataKey="t" type="number" domain={gapXDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
             {dashEvents && chartEventLines(totTMin, curTime)}
@@ -9307,6 +9998,9 @@ export default function SocialBladeLive() {
   // shrink only scales the cards and never widens the column over the charts.
   const _sbColL       = 272       + 544 / 2;
   const _sbColR       = 1009.3175 - 561 * 1.035 / 2;
+
+  const pdpEstTag = devEst ? fmtEstTag(estMethodAt(curTime, 'pdp'), devEstMethod) : null;
+  const tsEstTag  = devEst ? fmtEstTag(estMethodAt(curTime, 'ts'),  devEstMethod) : null;
 
   return (
     <div style={{ background:"#000", minHeight:"100vh", overflow:"hidden", fontFamily:"'Inter','Roboto',system-ui,-apple-system,'Segoe UI',sans-serif" }}>
@@ -9453,6 +10147,19 @@ export default function SocialBladeLive() {
                       onChange={e=>{ const v=Math.round(Number(e.target.value)); if (v>=1) setDashWin(v); }}/>
                   </CfgRow>
                 </CfgGroup>
+                <details className="cfg-details">
+                  <summary>
+                    Estimations
+                    {(() => {
+                      const n = (devEst ? 1 : 0) + (devEstCharts ? 1 : 0) + (devEstMethod ? 1 : 0) + (devEstFit ? 1 : 0);
+                      return <span className="cfg-details-badge" data-on={n > 0 ? "" : undefined}>{n > 0 ? `${n} on` : "Off"}</span>;
+                    })()}
+                  </summary>
+                  <CfgSwitch label="Show classification" hint="Shows if the current subscriber count is estimated" on={devEst} set={toggleDevEst}/>
+                  <CfgSwitch label="Chart highlights" hint="Highlights estimated portions of charts (blue: PDP, red: T-S, purple: both)" on={devEstCharts} set={toggleDevEstCharts}/>
+                  <CfgSwitch label="Method labels" hint="Labels the method used to estimate the data (e.g. 4d-avg, 2d-avg, chain)" on={devEstMethod} set={toggleDevEstMethod}/>
+                  <CfgSwitch label="Neighbor fit overlay" hint="Plots the reconstructed neighbor-day curve and anchor multipliers on charts" on={devEstFit} set={toggleDevEstFit}/>
+                </details>
                 {ALT_SCEN && <CfgGroup title="Alt Scenario">
                   <CfgSwitch label="Show Excess" hint="Alt count minus the real count at the same second" on={showExcess} set={setShowExcess}/>
                   <CfgSwitch label="Charts Show Excess" hint={chartsExcess && !exChartsOn ? "Building…" : "Every chart and the Explorer show the excess"} on={chartsExcess} set={setChartsExcess}/>
@@ -10183,11 +10890,11 @@ export default function SocialBladeLive() {
           const _xp = exChartsOn ? "Excess " : "";
           const dashEl = renderDualDashboard({
             barH,
-            chanA:{ ch:"pdp", icon:pdpIcon, name:"PewDiePie", color:eDC.PDP, display:displayPt,
+            chanA:{ ch:"pdp", icon:pdpIcon, name:"PewDiePie", color:eDC.PDP, display:displayPt, estTag:pdpEstTag,
               rateLabels:["1 Min","1 Hour","1 Day"],
               rates:[subsPerMinTable.pdp[0]!=null?Math.round(subsPerMinTable.pdp[0]):null, subsPerMinTable.pdp[2]!=null?Math.round(subsPerMinTable.pdp[2]*60):null, subsPerMinTable.pdp[4]!=null?Math.round(subsPerMinTable.pdp[4]*1440):null],
               lastAudit:getRdLastAudit(tableTime, 'pdp', DAY_MS) },
-            chanB:{ ch:"ts", icon:tsIcon, name:"T-Series", color:eDC.TS, display:displayTt,
+            chanB:{ ch:"ts", icon:tsIcon, name:"T-Series", color:eDC.TS, display:displayTt, estTag:tsEstTag,
               rateLabels:["1 Min","1 Hour","1 Day"],
               rates:[subsPerMinTable.ts[0]!=null?Math.round(subsPerMinTable.ts[0]):null, subsPerMinTable.ts[2]!=null?Math.round(subsPerMinTable.ts[2]*60):null, subsPerMinTable.ts[4]!=null?Math.round(subsPerMinTable.ts[4]*1440):null],
               lastAudit:getRdLastAudit(tableTime, 'ts', DAY_MS) },
@@ -10255,7 +10962,7 @@ export default function SocialBladeLive() {
                 <div className="sub-count" style={{ fontSize:counterFontSize, fontWeight:800, fontVariantNumeric:"tabular-nums", color:eDC.TEXT, letterSpacing:0, lineHeight:1, marginTop:0 }}>
                   {dashRenderCounter(displayPt)}
                 </div>
-                <div style={{ fontSize:16, color:eDC.DIM, marginTop:0 }}>Subscribers</div>
+                <div style={{ fontSize:16, color:eDC.DIM, marginTop:0 }}>Subscribers{pdpEstTag && <span className="dash-est-tag">{pdpEstTag}</span>}</div>
                 {!flareHides("rateDisplays") && <div style={{ display:"flex", gap:0, marginTop:6 }}>
                   <DashRateDisplay label="1 Min" value={subsPerMinTable.pdp[0]!=null?Math.round(subsPerMinTable.pdp[0]):null} color={eDC.PDP} dc={eDC} rt={isRTMode} duration={dur} seekToken={seekToken}/>
                   <DashRateDisplay label="1 Hour" value={subsPerMinTable.pdp[2]!=null?Math.round(subsPerMinTable.pdp[2]*60):null} color={eDC.PDP} dc={eDC} rt={isRTMode} duration={dur} seekToken={seekToken}/>
@@ -10279,7 +10986,7 @@ export default function SocialBladeLive() {
                 <div className="sub-count" style={{ fontSize:counterFontSize, fontWeight:800, fontVariantNumeric:"tabular-nums", color:eDC.TEXT, letterSpacing:0, lineHeight:1, marginTop:0 }}>
                   {dashRenderCounter(displayTt)}
                 </div>
-                <div style={{ fontSize:16, color:eDC.DIM, marginTop:0 }}>Subscribers</div>
+                <div style={{ fontSize:16, color:eDC.DIM, marginTop:0 }}>Subscribers{tsEstTag && <span className="dash-est-tag">{tsEstTag}</span>}</div>
                 {!flareHides("rateDisplays") && <div style={{ display:"flex", gap:0, marginTop:6 }}>
                   <DashRateDisplay label="1 Min" value={subsPerMinTable.ts[0]!=null?Math.round(subsPerMinTable.ts[0]):null} color={eDC.TS} dc={eDC} rt={isRTMode} duration={dur} seekToken={seekToken}/>
                   <DashRateDisplay label="1 Hour" value={subsPerMinTable.ts[2]!=null?Math.round(subsPerMinTable.ts[2]*60):null} color={eDC.TS} dc={eDC} rt={isRTMode} duration={dur} seekToken={seekToken}/>

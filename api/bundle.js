@@ -139,6 +139,10 @@ function buildDataBundle() {
       catch (e) { return []; }
     })(),
     MANUAL_PATCHES: { invalidated_audits: [], invalidated_ids: [], audit_invalidations: [], smooth_windows: [] },
+    ESTIMATED_SPANS: (() => {
+      try { return JSON.parse(read('estimated_spans.json')); }
+      catch (e) { return { pdp: [], ts: [] }; }
+    })(),
   };
   return `window.__DATA = ${JSON.stringify(data)};`;
 }
