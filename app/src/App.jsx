@@ -430,7 +430,8 @@ function _getEstSpanModel(ch, spanS, spanE, parents) {
 // Evaluates cached piecewise-constant anchor models across [t0, t1] for gain charts & ChartExplorer.
 // Panning/zooming only slices the fixed cached predCum array — zero warping, zero recomputation.
 function computeEstFitGain(ch, t0, t1, lbMs, perMinDiv, stripAudits, opts = {}) {
-  if (!_getEstRawBuf() || DATA_100M || t1 <= t0) return [];
+  const rawBuf = _getEstRawBuf();
+  if (!rawBuf || DATA_100M || t1 <= t0) return [];
   const spans = estRawSpansInRange(t0, t1, ch).filter(sp => sp[2] !== 'hourly');
   if (!spans.length) return [];
   const lbSec = Math.max(1, Math.round(lbMs / 1000));
@@ -439,11 +440,62 @@ function computeEstFitGain(ch, t0, t1, lbMs, perMinDiv, stripAudits, opts = {}) 
   const exactEverySec = !!opts.exactEverySec;
   const maxPts = opts.maxPts || 300;
   if (lbSec > 3600) return []; // 24hr gain lookback exceeds cached 1hr prefix padding
+  const chIdx = ch === 'pdp' ? 0 : 1;
+  const maxIdx = Math.min(REAL_DATA_PAIR_COUNT - 1, (rawBuf.length >> 1) - 1);
 
   const out = [];
   for (let si = 0; si < spans.length; si++) {
     const sp = spans[si];
-    const spanS = sp[0], spanE = sp[1], kind = sp[2], parents = _estParents(sp);
+    const spanS = sp[0], spanE = sp[1], kind = sp[2];
+    if (kind === 'linear') {
+      if (lbSec > 600) continue;
+      const iS = Math.max(0, Math.min(maxIdx, Math.round((spanS - REAL_DATA_START_MS) / 1000)));
+      const iE = Math.max(0, Math.min(maxIdx, Math.round((spanE - REAL_DATA_START_MS) / 1000)));
+      if (iE <= iS) continue;
+      const yS = rawBuf[iS * 2 + chIdx], yE = rawBuf[iE * 2 + chIdx];
+      const rate = (yE - yS) / (iE - iS);
+      const drawS = Math.max(t0, spanS), drawE = Math.min(t1, spanE);
+      if (drawE <= drawS) continue;
+      // Distinguish a single straight ramp (|y - line| <= 1.5) from a multi-step
+      // piecewise-linear square-wave block: single ramps plot their exact constant line,
+      // while stepped blocks plot the exact raw stepped waveform from the raw archive.
+      let maxDev = 0;
+      const checkStep = Math.max(1, Math.floor((iE - iS) / 200));
+      for (let ii = iS; ii <= iE; ii += checkStep) {
+        const dev = Math.abs(rawBuf[ii * 2 + chIdx] - (yS + rate * (ii - iS)));
+        if (dev > maxDev) maxDev = dev;
+      }
+      if (maxDev <= 1.5) {
+        const v = rate * lbSec / div;
+        out.push({ kind, parents: null, r: null, mult: null, rate, segs: null, spanS, spanE, inPts: [[drawS, v], [drawE, v]], prePts: [], postPts: [] });
+      } else {
+        const tsList = [];
+        if (sampleTs && sampleTs.length) {
+          for (let k = 0; k < sampleTs.length; k++) {
+            const t = sampleTs[k];
+            if (t >= drawS && t <= drawE) tsList.push(t);
+          }
+        } else if (exactEverySec && (drawE - drawS) <= 12 * HOUR_MS) {
+          const s0 = Math.ceil(drawS / 1000) * 1000;
+          for (let t = s0; t <= drawE; t += 1000) tsList.push(t);
+        } else {
+          const stepMs = Math.max(1000, Math.round((t1 - t0) / maxPts / 1000) * 1000);
+          const s0 = Math.ceil(drawS / stepMs) * stepMs;
+          for (let t = s0; t <= drawE; t += stepMs) tsList.push(t);
+        }
+        const inPts = [];
+        for (let k = 0; k < tsList.length; k++) {
+          const t = tsList[k];
+          const i1 = Math.floor((t - REAL_DATA_START_MS) / 1000);
+          const i0 = i1 - lbSec;
+          if (i0 < 0 || i1 > maxIdx) continue;
+          inPts.push([t, (rawBuf[i1 * 2 + chIdx] - rawBuf[i0 * 2 + chIdx]) / div]);
+        }
+        if (inPts.length >= 2) out.push({ kind, parents: null, r: null, mult: null, rate: null, stepped: true, segs: null, spanS, spanE, inPts, prePts: [], postPts: [] });
+      }
+      continue;
+    }
+    const parents = _estParents(sp);
     if (spanE - spanS < lbMs * 1.1) continue;
     const model = _getEstSpanModel(ch, spanS, spanE, parents);
     if (!model) continue;
@@ -530,13 +582,27 @@ function computeEstFitSubs(ch, t0, t1, maxPts = 140) {
   };
   const out = [];
   for (const sp of spans) {
-    const spanS = sp[0], spanE = sp[1], kind = sp[2], parents = _estParents(sp);
+    const spanS = sp[0], spanE = sp[1], kind = sp[2];
     const y0 = valAt(spanS), y1 = valAt(spanE);
-    const x0 = avgValAt(spanS, parents), x1 = avgValAt(spanE, parents);
-    if (y0 == null || y1 == null || x0 == null || x1 == null) continue;
-    const totalDrift = (y1 - y0) - (x1 - x0);
+    if (y0 == null || y1 == null) continue;
     const drawS = Math.max(t0, spanS), drawE = Math.min(t1, spanE);
     if (drawE <= drawS) continue;
+    if (kind === 'linear') {
+      const rate = (y1 - y0) / Math.max(1, (spanE - spanS) / 1000);
+      const n = Math.min(maxPts, Math.max(12, Math.round((drawE - drawS) / Math.max(1000, (t1 - t0) / maxPts))));
+      const inPts = [];
+      for (let k = 0; k <= n; k++) {
+        const t = drawS + (drawE - drawS) * (k / n);
+        const vt = valAt(t);
+        if (vt != null) inPts.push([t, vt]);
+      }
+      if (inPts.length >= 2) out.push({ kind, parents: null, r: null, rate, spanS, spanE, inPts, prePts: [], postPts: [] });
+      continue;
+    }
+    const parents = _estParents(sp);
+    const x0 = avgValAt(spanS, parents), x1 = avgValAt(spanE, parents);
+    if (x0 == null || x1 == null) continue;
+    const totalDrift = (y1 - y0) - (x1 - x0);
     const n = Math.min(maxPts, Math.max(12, Math.round((drawE - drawS) / Math.max(1000, (t1 - t0) / maxPts))));
     const inPts = [];
     for (let k = 0; k <= n; k++) {
@@ -5308,7 +5374,9 @@ const DashEstFitLayer = ({ fitMode: mode, fitT0: t0, fitT1: t1, fitChans: chans,
       if (!best || visDur > best.visDur) best = { ...c, visDur };
     });
     if (best) {
-      const mStr = best.mult != null ? ` ${best.mult.toFixed(best.mult >= 2 ? 1 : 2)}x` : '';
+      const mStr = best.kind === 'linear' && best.rate != null
+        ? ` ${best.rate.toFixed(2)}/s`
+        : (best.mult != null ? ` ${best.mult.toFixed(best.mult >= 2 ? 1 : 2)}x` : '');
       const tag = `${ch === 'pdp' ? 'PDP' : 'TS'} ${best.kind}${mStr}` + (best.r != null ? ` r=${best.r.toFixed(2)}` : '');
       badges.push({ ch, color, tag });
     }
@@ -5877,7 +5945,7 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
         if (bw < 0.75) continue;
         ctx.fillStyle = b.fill; ctx.fillRect(lx, EXP_PAD.t, bw, ph);
         ctx.fillStyle = b.bar;  ctx.fillRect(lx, EXP_PAD.t, bw, 2);
-        if (estMethod && bw >= Math.max(44, b.label.length * 6.4 + 10)) {
+        if (estMethod && bw >= Math.max(44, b.label.length * 6.4 + 10) && (!estFit || lx < EXP_PAD.l + pw - 155)) {
           ctx.fillStyle = b.txt;
           ctx.textAlign = "left";
           ctx.textBaseline = "top";
@@ -5949,7 +6017,21 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
           drawPoly(c.postPts, color, 1.3, [2, 4], 0.45);
           drawPoly(c.inPts, color, 1.8, [5, 4], 0.92);
           // Mark detected interior anchor boundaries + per-segment multiplier labels in ChartExplorer
-          if (c.segs && c.segs.length > 1) {
+          if (c.kind === "linear" && c.rate != null) {
+            const isPdp = ch === "pdp";
+            const yLbl = isPdp ? (EXP_PAD.t + 18) : (EXP_PAD.t + ph - 18);
+            const lx = Math.max(EXP_PAD.l, X(c.spanS)), rx = Math.min(EXP_PAD.l + pw, X(c.spanE));
+            const cxLbl = (lx + rx) / 2;
+            if (rx - lx >= 44 && (!isPdp || cxLbl < EXP_PAD.l + pw - 165)) {
+              ctx.save();
+              ctx.font = "600 10px Inter, Roboto, system-ui, sans-serif";
+              ctx.textAlign = "center";
+              ctx.textBaseline = isPdp ? "top" : "bottom";
+              ctx.fillStyle = color; ctx.globalAlpha = 0.88;
+              ctx.fillText(`${c.rate.toFixed(2)}/s`, cxLbl, yLbl);
+              ctx.restore();
+            }
+          } else if (c.segs && c.segs.length > 1) {
             const isPdp = ch === "pdp";
             const yLbl = isPdp ? (EXP_PAD.t + 18) : (EXP_PAD.t + ph - 18);
             const avgPx = (Math.min(EXP_PAD.l + pw, X(c.spanE)) - Math.max(EXP_PAD.l, X(c.spanS))) / c.segs.length;
@@ -5977,7 +6059,9 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
           if (!best || visDur > best.visDur) best = { ...c, visDur };
         });
         if (best) {
-          const mStr = best.mult != null ? ` ${best.mult.toFixed(best.mult >= 2 ? 1 : 2)}x` : "";
+          const mStr = best.kind === "linear" && best.rate != null
+            ? ` ${best.rate.toFixed(2)}/s`
+            : (best.mult != null ? ` ${best.mult.toFixed(best.mult >= 2 ? 1 : 2)}x` : "");
           const lbl = `--- ${ch === "pdp" ? "PDP" : "TS"} ${best.kind}${mStr}` + (best.r != null ? ` r=${best.r.toFixed(2)}` : "");
           ctx.save();
           ctx.font = "600 11px Inter, Roboto, system-ui, sans-serif";
@@ -10159,8 +10243,8 @@ export default function SocialBladeLive() {
                   </summary>
                   <CfgSwitch label="Show classification" hint="Shows if the current subscriber count is estimated" on={devEst} set={toggleDevEst}/>
                   <CfgSwitch label="Chart highlights" hint="Highlights estimated portions of charts (blue: PDP, red: T-S, purple: both)" on={devEstCharts} set={toggleDevEstCharts}/>
-                  <CfgSwitch label="Method labels" hint="Labels the method used to estimate the data (e.g. 4d-avg, 2d-avg, chain)" on={devEstMethod} set={toggleDevEstMethod}/>
-                  <CfgSwitch label="Neighbor fit overlay" hint="Plots the reconstructed neighbor-day curve and anchor multipliers on charts" on={devEstFit} set={toggleDevEstFit}/>
+                  <CfgSwitch label="Method labels" hint="Labels the method used to estimate the data (e.g. 4d-avg, 2d-avg, chain, linear)" on={devEstMethod} set={toggleDevEstMethod}/>
+                  <CfgSwitch label="Neighbor fit overlay" hint="Plots the reconstructed neighbor-day curve, anchor multipliers, or raw linear rate on charts" on={devEstFit} set={toggleDevEstFit}/>
                 </details>
                 {ALT_SCEN && <CfgGroup title="Alt Scenario">
                   <CfgSwitch label="Show Excess" hint="Alt count minus the real count at the same second" on={showExcess} set={setShowExcess}/>
