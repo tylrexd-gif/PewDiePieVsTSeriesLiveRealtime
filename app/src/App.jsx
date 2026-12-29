@@ -102,12 +102,17 @@ const ESTIMATED_SPANS = (() => {
   return {
     pdp: Array.isArray(raw?.pdp) ? raw.pdp : [],
     ts:  Array.isArray(raw?.ts)  ? raw.ts  : [],
+    m100: {
+      pdp: Array.isArray(raw?.m100?.pdp) ? raw.m100.pdp : [],
+      ts:  Array.isArray(raw?.m100?.ts)  ? raw.m100.ts  : [],
+    },
   };
 })();
+const _estList = (ch) => DATA_100M ? ESTIMATED_SPANS.m100[ch] : ESTIMATED_SPANS[ch];
 function estMethodAt(t, ch) {
-  if (t == null || DATA_100M) return null;
+  if (t == null) return null;
   if (ALT_SCEN && t >= ALT_START_MS) return null;
-  const list = ESTIMATED_SPANS[ch];
+  const list = _estList(ch);
   if (!list || !list.length) return null;
   let lo = 0, hi = list.length - 1;
   while (lo <= hi) {
@@ -120,10 +125,10 @@ function estMethodAt(t, ch) {
   return null;
 }
 function estRawSpansInRange(t0, t1, ch) {
-  if (DATA_100M || t1 <= t0) return [];
+  if (t1 <= t0) return [];
   const hiLim = ALT_SCEN ? Math.min(t1, ALT_START_MS) : t1;
   if (hiLim <= t0) return [];
-  const list = ESTIMATED_SPANS[ch];
+  const list = _estList(ch);
   if (!list || !list.length) return [];
   let lo = 0, hi = list.length;
   while (lo < hi) {
@@ -190,14 +195,14 @@ const _estParents = (sp) => Array.isArray(sp[3]) && sp[3].length ? sp[3]
 // Est Fit ALWAYS runs on the raw (unsmoothed) binary so anchor boundaries, multipliers,
 // and r= figures are identical regardless of whether Smooth or Raw is selected in the UI.
 const _RAW_FILE = 'every_second_counts_pvt_raw.pvd.gz';
-const _getEstRawBuf = () => (_realDataFile === _RAW_FILE && _realDataBuf) ? _realDataBuf : _rawAltBuf;
+const _getEstRawBuf = () => DATA_100M ? _realDataBuf : ((_realDataFile === _RAW_FILE && _realDataBuf) ? _realDataBuf : _rawAltBuf);
 
 const _estFitModelCache = new Map();
 let _estFitCacheBuf = null;
 
 function _getEstSpanModel(ch, spanS, spanE, parents) {
   const rawBuf = _getEstRawBuf();
-  if (!rawBuf || DATA_100M) return null;
+  if (!rawBuf) return null;
   if (_estFitCacheBuf !== rawBuf) {
     _estFitModelCache.clear();
     _estFitCacheBuf = rawBuf;
@@ -231,14 +236,14 @@ function _getEstSpanModel(ch, spanS, spanE, parents) {
     let ok = true, x = 0, y = 0;
     for (let s = 0; s < stepSec; s++) {
       const i = i0 + s;
-      const dy = rawBuf[i * 2 + chIdx] - rawBuf[(i - 1) * 2 + chIdx];
+      const dy = rawBuf.at(i * 2 + chIdx) - rawBuf.at((i - 1) * 2 + chIdx);
       if (Math.abs(dy) > 150) { ok = false; break; }
       y += dy;
       let xs = 0;
       for (let p = 0; p < parents.length; p++) {
         const j = i + parents[p] * DAY_SEC;
         if (j < 1 || j > maxIdx) { ok = false; break; }
-        const dv = rawBuf[j * 2 + chIdx] - rawBuf[(j - 1) * 2 + chIdx];
+        const dv = rawBuf.at(j * 2 + chIdx) - rawBuf.at((j - 1) * 2 + chIdx);
         if (Math.abs(dv) > 150) { ok = false; break; }
         xs += dv;
       }
@@ -369,13 +374,13 @@ function _getEstSpanModel(ch, spanS, spanE, parents) {
       let err = 0;
       for (let s = 0; s < len; s++) {
         const i = iBase + s;
-        const y = rawBuf[i * 2 + chIdx] - rawBuf[(i - 1) * 2 + chIdx];
+        const y = rawBuf.at(i * 2 + chIdx) - rawBuf.at((i - 1) * 2 + chIdx);
         if (Math.abs(y) > 150) continue;
         let xs = 0, bad = false;
         for (let p = 0; p < parents.length; p++) {
           const j = i + parents[p] * DAY_SEC;
           if (j < 1 || j > maxIdx) { bad = true; break; }
-          const v = rawBuf[j * 2 + chIdx] - rawBuf[(j - 1) * 2 + chIdx];
+          const v = rawBuf.at(j * 2 + chIdx) - rawBuf.at((j - 1) * 2 + chIdx);
           if (Math.abs(v) > 150) { bad = true; break; }
           xs += v;
         }
@@ -407,13 +412,13 @@ function _getEstSpanModel(ch, spanS, spanE, parents) {
     const i = iCumS + k;
     while (sgIdx + 1 < segs.length && i >= segs[sgIdx + 1].s) sgIdx++;
     const sg = segs[sgIdx];
-    const y = rawBuf[i * 2 + chIdx] - rawBuf[(i - 1) * 2 + chIdx];
+    const y = rawBuf.at(i * 2 + chIdx) - rawBuf.at((i - 1) * 2 + chIdx);
     const yClean = Math.abs(y) <= 150 ? y : 0;
     let xs = 0, bad = false;
     for (let p = 0; p < parents.length; p++) {
       const j = i + parents[p] * DAY_SEC;
       if (j < 1 || j > maxIdx) { bad = true; break; }
-      const v = rawBuf[j * 2 + chIdx] - rawBuf[(j - 1) * 2 + chIdx];
+      const v = rawBuf.at(j * 2 + chIdx) - rawBuf.at((j - 1) * 2 + chIdx);
       if (Math.abs(v) > 150) { bad = true; break; }
       xs += v;
     }
@@ -431,7 +436,7 @@ function _getEstSpanModel(ch, spanS, spanE, parents) {
 // Panning/zooming only slices the fixed cached predCum array — zero warping, zero recomputation.
 function computeEstFitGain(ch, t0, t1, lbMs, perMinDiv, stripAudits, opts = {}) {
   const rawBuf = _getEstRawBuf();
-  if (!rawBuf || DATA_100M || t1 <= t0) return [];
+  if (!rawBuf || t1 <= t0) return [];
   const spans = estRawSpansInRange(t0, t1, ch).filter(sp => sp[2] !== 'hourly');
   if (!spans.length) return [];
   const lbSec = Math.max(1, Math.round(lbMs / 1000));
@@ -452,7 +457,7 @@ function computeEstFitGain(ch, t0, t1, lbMs, perMinDiv, stripAudits, opts = {}) 
       const iS = Math.max(0, Math.min(maxIdx, Math.round((spanS - REAL_DATA_START_MS) / 1000)));
       const iE = Math.max(0, Math.min(maxIdx, Math.round((spanE - REAL_DATA_START_MS) / 1000)));
       if (iE <= iS) continue;
-      const yS = rawBuf[iS * 2 + chIdx], yE = rawBuf[iE * 2 + chIdx];
+      const yS = rawBuf.at(iS * 2 + chIdx), yE = rawBuf.at(iE * 2 + chIdx);
       const rate = (yE - yS) / (iE - iS);
       const drawS = Math.max(t0, spanS), drawE = Math.min(t1, spanE);
       if (drawE <= drawS) continue;
@@ -462,7 +467,7 @@ function computeEstFitGain(ch, t0, t1, lbMs, perMinDiv, stripAudits, opts = {}) 
       let maxDev = 0;
       const checkStep = Math.max(1, Math.floor((iE - iS) / 200));
       for (let ii = iS; ii <= iE; ii += checkStep) {
-        const dev = Math.abs(rawBuf[ii * 2 + chIdx] - (yS + rate * (ii - iS)));
+        const dev = Math.abs(rawBuf.at(ii * 2 + chIdx) - (yS + rate * (ii - iS)));
         if (dev > maxDev) maxDev = dev;
       }
       if (maxDev <= 1.5) {
@@ -489,7 +494,7 @@ function computeEstFitGain(ch, t0, t1, lbMs, perMinDiv, stripAudits, opts = {}) 
           const i1 = Math.floor((t - REAL_DATA_START_MS) / 1000);
           const i0 = i1 - lbSec;
           if (i0 < 0 || i1 > maxIdx) continue;
-          inPts.push([t, (rawBuf[i1 * 2 + chIdx] - rawBuf[i0 * 2 + chIdx]) / div]);
+          inPts.push([t, (rawBuf.at(i1 * 2 + chIdx) - rawBuf.at(i0 * 2 + chIdx)) / div]);
         }
         if (inPts.length >= 2) out.push({ kind, parents: null, r: null, mult: null, rate: null, stepped: true, segs: null, spanS, spanE, inPts, prePts: [], postPts: [] });
       }
@@ -562,14 +567,14 @@ function computeEstFitGain(ch, t0, t1, lbMs, perMinDiv, stripAudits, opts = {}) 
 // neighbor-average trajectory anchored to the span's exact start & end counts.
 function computeEstFitSubs(ch, t0, t1, maxPts = 140) {
   const rawBuf = _getEstRawBuf();
-  if (!rawBuf || DATA_100M || t1 <= t0) return [];
+  if (!rawBuf || t1 <= t0) return [];
   const spans = estRawSpansInRange(t0, t1, ch).filter(sp => sp[2] !== 'hourly');
   if (!spans.length) return [];
   const chIdx = ch === 'pdp' ? 0 : 1;
   const maxIdx = Math.min(REAL_DATA_PAIR_COUNT - 1, (rawBuf.length >> 1) - 1);
   const valAt = (t) => {
     const i = Math.floor((t - REAL_DATA_START_MS) / 1000);
-    return (i >= 0 && i <= maxIdx) ? rawBuf[i * 2 + chIdx] : null;
+    return (i >= 0 && i <= maxIdx) ? rawBuf.at(i * 2 + chIdx) : null;
   };
   const avgValAt = (t, parents) => {
     let sum = 0;
@@ -675,7 +680,9 @@ _onAltScen(() => {
   const fromExport = (key, from) => (key === 'ALT_AUDITS' ? ALT_DS.audits : _arr(key))
     .map(a => ({ ms: Math.ceil(_etToUtc(a.ms) / 1000) * 1000, channel: a.channel, type: 'audit', magnitude: a.delta }))
     .filter(a => a.ms >= from);
-  REAL_AUDITS = DATA_100M ? [] : ALT_SCEN
+  REAL_AUDITS = DATA_100M
+    ? [..._arr('M100_AUDITS')].sort((x, y) => x.ms - y.ms)
+    : ALT_SCEN
     ? [..._arr('REAL_AUDITS').filter(a => a.ms < ALT_START_MS), ...fromExport('ALT_AUDITS', ALT_START_MS)].sort((x, y) => x.ms - y.ms)
     : [..._arr('REAL_AUDITS').filter(a => a.ms < EXT_START_MS), ...fromExport('EXT_AUDITS', EXT_START_MS)].sort((x, y) => x.ms - y.ms);
   // Only major events (type === 'audit') are used for chart markers, gain stripping, and the
@@ -687,7 +694,7 @@ _onAltScen(() => {
 import pdpIcon from './assets/pdpIcon.jpg';
 import tsIcon from './assets/tsIcon.jpg';
 import musicIcon from './assets/musicIcon.jpg';
-import { gunzipIfNeeded, unpackPVD } from './pvd.js';
+import { gunzipIfNeeded, openPVD, PairSeries, unpackPVD } from './pvd.js';
 import pdpBanner from './assets/pdpBanner.jpg';
 import pdpBannerMilestone from './assets/Banner_PDPMilestoneCollection.jpg';
 import tsBanner_3103 from './assets/tsBanner_3103.jpg';
@@ -785,7 +792,7 @@ import sbLogoV2 from './assets/SBLOGO_V2.png';
 import twitterIcon from './assets/twitterIcon.png';
 import pollCheckmarkIcon from './assets/pollCheckmarkIcon.png';
 import discordIcon from './assets/discordIcon.png';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ReferenceDot, Label, Customized } from "recharts";
+import { LineChart, Line, XAxis, YAxis, Tooltip, ReferenceLine, Customized } from "./dashChart.jsx";
 import Highcharts from "highcharts";
 
 // Drop-in for recharts' ResponsiveContainer. Recharts applies a new size asynchronously,
@@ -835,9 +842,94 @@ const SB_HC_FONT ='"Lucida Grande", "Lucida Sans Unicode", Arial, Helvetica, san
 // xLabels / yLabels: null hides the axis; else {fontSize, color, line, tick, tickLength, grid}.
 // hcPlotW: draw the chart at the size SB's did (its plot this many px wide) and CSS-scale it into
 // the box, so Highcharts' own tick choice, label sizes and wrapping match the real chart. Then
+// Helper: min/max bucket decimation for Highcharts historical (yNice) charts only.
+// Preserves exact first/last point and chronological min/max per bucket so no spike or audit is lost.
+const _decimateMinMax = (data, yKey, maxPts) => {
+  const n = data.length;
+  if (n <= maxPts || maxPts < 6) {
+    const pts = new Array(n);
+    for (let i = 0; i < n; i++) pts[i] = [data[i].t, data[i][yKey] ?? null];
+    return pts;
+  }
+  const buckets = Math.floor((maxPts - 2) / 2);
+  const span = n - 2;
+  const out = [[data[0].t, data[0][yKey] ?? null]];
+  for (let b = 0; b < buckets; b++) {
+    const lo = 1 + Math.floor((b * span) / buckets);
+    const hi = 1 + Math.floor(((b + 1) * span) / buckets);
+    let minI = -1, maxI = -1, minV = Infinity, maxV = -Infinity;
+    for (let i = lo; i < hi; i++) {
+      const v = data[i][yKey];
+      if (v == null) continue;
+      if (v < minV) { minV = v; minI = i; }
+      if (v > maxV) { maxV = v; maxI = i; }
+    }
+    if (minI < 0) continue;
+    if (minI === maxI) {
+      out.push([data[minI].t, minV]);
+    } else if (minI < maxI) {
+      out.push([data[minI].t, minV], [data[maxI].t, maxV]);
+    } else {
+      out.push([data[maxI].t, maxV], [data[minI].t, minV]);
+    }
+  }
+  out.push([data[n - 1].t, data[n - 1][yKey] ?? null]);
+  return out;
+};
+
+// Lightweight direct-SVG sparkline for bare (!xLabels && !yLabels) SbHighchart slots.
+// Renders every point without decimation and avoids Highcharts Point allocation/teardown
+// across the 7 bare sparklines in SB V2 (and 2 in SB V1).
+const _SbBareSparkline = ({ width, height, data, yKey, color, lineWidth, margin, xMin, xMax, yMin, yMax }) => {
+  const svgRef = useRef(null);
+  const clipIdRef = useRef('sbsp-' + Math.random().toString(36).slice(2, 9));
+  const [mT, mR, mB, mL] = margin;
+  const pw = Math.max(1, width - mL - mR);
+  const ph = Math.max(1, height - mT - mB);
+
+  const dPath = useMemo(() => {
+    const n = data?.length || 0;
+    if (!n || xMax <= xMin || yMax <= yMin) return '';
+    const sx = pw / (xMax - xMin);
+    const sy = ph / (yMax - yMin);
+    const parts = [];
+    let open = false;
+    for (let i = 0; i < n; i++) {
+      const pt = data[i];
+      const v = pt[yKey];
+      if (v == null) { open = false; continue; }
+      const x = mL + (pt.t - xMin) * sx;
+      const y = mT + (yMax - v) * sy;
+      parts.push((open ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1));
+      open = true;
+    }
+    return parts.join(' ');
+  }, [data, yKey, mL, mT, pw, ph, xMin, xMax, yMin, yMax]);
+
+  return (
+    <svg ref={svgRef} width={width} height={height} style={{ display: 'block', overflow: 'hidden' }}>
+      <defs>
+        <clipPath id={clipIdRef.current}>
+          <rect x={mL} y={mT} width={pw} height={ph}/>
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${clipIdRef.current})`}>
+        {dPath && <path d={dPath} fill="none" stroke={color} strokeWidth={lineWidth} strokeLinecap="round" strokeLinejoin="round"/>}
+      </g>
+    </svg>
+  );
+};
+
 // xLabels/yLabels sizes and tick intervals are in SB's pixels; width/height/margin/lineWidth stay
-// in box pixels.
-const SbHighchart = ({ width, height, data, yKey = 'g', color, lineWidth = 2, margin = [0, 0, 0, 0],
+// in box pixels. Bare sparklines (!xLabels && !yLabels) bypass Highcharts via _SbBareSparkline.
+const SbHighchart = (props) => {
+  if (!props.xLabels && !props.yLabels && !props.yNice) {
+    return <_SbBareSparkline {...props} yKey={props.yKey ?? 'g'} lineWidth={props.lineWidth ?? 2} margin={props.margin ?? [0, 0, 0, 0]}/>;
+  }
+  return <_SbHighchartAxes {...props}/>;
+};
+
+const _SbHighchartAxes = ({ width, height, data, yKey = 'g', color, lineWidth = 2, margin = [0, 0, 0, 0],
                        xMin, xMax, yMin, yMax, yNice = false, ySoft = null, xLabels = null, yLabels = null, hcPlotW = null }) => {
   const elRef = useRef(null), chartRef = useRef(null), lastRef = useRef({});
   const plotW = width - margin[1] - margin[3];
@@ -857,7 +949,7 @@ const SbHighchart = ({ width, height, data, yKey = 'g', color, lineWidth = 2, ma
         type: 'datetime', title: { text: '' }, tickPixelInterval: xLabels?.tickPixelInterval ?? 150, visible: !!xLabels,
         minPadding: 0, maxPadding: 0, startOnTick: false, endOnTick: false,
         ...(xLabels ? {
-          labels: { style: lblStyle(xLabels), autoRotation: false },
+          labels: { style: { ...lblStyle(xLabels), ...(xLabels.nowrap ? { whiteSpace: 'nowrap' } : {}) }, autoRotation: false },
           lineWidth: xLabels.line ? 1 : 0, lineColor: xLabels.line || undefined,
           tickWidth: 1, tickColor: xLabels.tick, tickLength: xLabels.tickLength ?? 10,
         } : {}),
@@ -884,9 +976,17 @@ const SbHighchart = ({ width, height, data, yKey = 'g', color, lineWidth = 2, ma
     let dirty = false;
     if (last.w !== cw || last.h !== ch) { c.setSize(cw, ch, false); last.w = cw; last.h = ch; dirty = true; }
     if (last.data !== data) {
-      const pts = new Array(data.length);
-      for (let i = 0; i < data.length; i++) pts[i] = [data[i].t, data[i][yKey] ?? null];
-      c.series[0].setData(pts, false, false, false);
+      let pts;
+      if (yNice) {
+        // Historical charts only: min/max decimate to ~2 pts/px so Highcharts never
+        // rebuilds 4,000 spline Point objects per redraw.
+        const maxPts = Math.max(400, Math.round((plotW / k) * 2));
+        pts = _decimateMinMax(data, yKey, maxPts);
+      } else {
+        pts = new Array(data.length);
+        for (let i = 0; i < data.length; i++) pts[i] = [data[i].t, data[i][yKey] ?? null];
+      }
+      c.series[0].setData(pts, false, false, true);
       last.data = data; dirty = true;
     }
     let lo = yMin, hi = yMax;
@@ -1429,7 +1529,7 @@ function _recomputeSwitchTimesFromBuf(buf) {
   const t0 = Math.ceil(REAL_DATA_START_MS / 3600000) * 3600000;
   for (let t = t0; t <= REAL_DATA_END_MS; t += 3600000) {
     const i = (t - REAL_DATA_START_MS) / 1000;
-    H.push({ t, pt: buf[i * 2], tt: buf[i * 2 + 1] });
+    H.push({ t, pt: buf.at(i * 2), tt: buf.at(i * 2 + 1) });
   }
   const first = (pred) => { for (let i = 0; i < H.length; i++) if (pred(H[i], i)) return H[i].t; return Infinity; };
   TS_LEAD_TS = first(r => r.tt >= 100000000 && r.tt > r.pt);
@@ -1507,7 +1607,7 @@ _onAltScen(() => {
   REAL_DATA_HOURS = Math.floor((REAL_DATA_END_MS - REAL_DATA_START_MS) / HOUR_MS);   // floor: an Alt export may end mid-hour // real: 4704 (196 days) - playhead range in hour units
 });
 
-let _realDataBuf = null;      // Uint32Array once loaded
+let _realDataBuf = null;      // PairSeries once loaded
 let _realDataLoading = false;
 
 // Streams the binary so the loading screen can show real download progress.
@@ -1547,17 +1647,17 @@ async function _fetchWithProgress(url) {
 // timestamps go through _etToUtc. Falls back to the real data on any mismatch.
 // Per-second series files: packed PVD1 (.pvd.gz, see app/scripts/pack-bin.mjs) for
 // the deployed data; plain u32le pairs (.bin) for the dev-only raw file.
-// The packed files' downloaded bytes are kept (~15 MB + 6 MB), so switching Alt Scenario
-// on/off only re-decodes them instead of downloading again.
-const _packedBytes = new Map();
-async function _fetchPacked(url) {
-  if (!_packedBytes.has(url)) _packedBytes.set(url, await _fetchWithProgress(url));
-  return _packedBytes.get(url).slice(0);   // decoders may detach / reuse the buffer
-}
+// The downloaded bytes are not kept: a mode switch fetches them again through the browser's cache.
+const _openPacked = async (file) => openPVD(await gunzipIfNeeded(await _fetchWithProgress('/data/' + file)));
 
-async function _fetchRealSeries(file) {
-  if (!file.endsWith('.pvd.gz')) return new Uint32Array(await _fetchWithProgress('/data/' + file));
-  return unpackPVD(await gunzipIfNeeded(await _fetchPacked('/data/' + file)), Uint32Array).data;
+// One packed file as a PairSeries.
+function _pairSeriesOf(pk) {
+  const out = new PairSeries(pk.n);
+  for (let c = 0; c < 2; c++) {
+    const next = pk.reader(c);
+    for (let i = 0; i < pk.n; i++) out.set(i * 2 + c, next());
+  }
+  return out;
 }
 
 // Real pairs up to the export's start, then the export's records, through pairCount pairs
@@ -1565,29 +1665,29 @@ async function _fetchRealSeries(file) {
 // before flipping ALT_SCEN). Any pairs past the export's end hold its last value. If the
 // export can't be loaded, the real data is padded the same way so indices stay valid.
 async function _loadMergedExport(file, exportFile, pairCount) {
-  const real = await _fetchRealSeries(file);
+  const real = await _openPacked(file);
   let pk = null;
-  try { pk = unpackPVD(await gunzipIfNeeded(await _fetchPacked('/data/' + exportFile)), Int32Array); }
+  try { pk = await _openPacked(exportFile); }
   catch { pk = null; }
   if (pk && (pk.stepMs !== 1000 || pk.nCh < 2)) pk = null;
-  const out = new Uint32Array(pairCount * 2);
-  const realPairs = real.length >> 1;
-  const sw = pk ? Math.round((_etToUtc(pk.startMs) - REAL_TL_START_MS) / 1000) : realPairs;   // first pair taken from the export
-  const keep = Math.min(sw, realPairs, pairCount);
-  out.set(real.subarray(0, keep * 2));
-  let last = keep - 1;
-  if (pk) {
-    const { n, nCh, data } = pk;
-    for (let i = 0; i < n && sw + i < pairCount; i++) {
-      if (sw + i < 0) continue;
-      out[(sw + i) * 2] = data[i * nCh];
-      out[(sw + i) * 2 + 1] = data[i * nCh + 1];
-      last = sw + i;
+  // Real timeline only (not the Scenario export): overlay the real-data patches.
+  const patches = exportFile === EXT_FILE ? await _loadRealPatches() : [];
+  const sw = pk ? Math.round((_etToUtc(pk.startMs) - REAL_TL_START_MS) / 1000) : real.n;   // first pair taken from the export
+  const swEnd = pk ? sw + pk.n : sw;
+  // Written straight into the compact series, so no full-size copy is ever built.
+  const out = new PairSeries(pairCount);
+  for (let c = 0; c < 2; c++) {
+    const nextReal = real.reader(c), nextExp = pk?.reader(c);
+    for (let i = sw; i < 0 && i < swEnd; i++) nextExp();   // export seconds before the timeline
+    let v = 0;
+    for (let i = 0; i < pairCount; i++) {
+      if (i < sw) { if (i < real.n) v = nextReal(); }
+      else if (i < swEnd) v = nextExp();
+      let shown = v;
+      for (const p of patches) if (i >= p.s0 && i < p.s0 + p.n) shown = p.data[(i - p.s0) * p.nCh + c];
+      out.set(i * 2 + c, shown);
     }
   }
-  for (let j = last + 1; j < pairCount; j++) { out[j * 2] = out[last * 2]; out[j * 2 + 1] = out[last * 2 + 1]; }
-  // Real timeline only (not the Scenario export): overlay the real-data patches.
-  if (exportFile === EXT_FILE) await _applyRealPatches(out, pairCount);
   return out;
 }
 
@@ -1602,20 +1702,16 @@ async function _loadMergedExport(file, exportFile, pairCount) {
 const REAL_PATCH_FILES = [
   'real-patch-2019-05-29.pvd.gz',   // May 29 2019 02:00:00 - 06:00:00 EDT, both channels
 ];
-async function _applyRealPatches(out, pairCount) {
+async function _loadRealPatches() {
+  const out = [];
   for (const file of REAL_PATCH_FILES) {
     let pk;
-    try { pk = unpackPVD(await gunzipIfNeeded(await _fetchPacked('/data/' + file)), Int32Array); }
+    try { pk = unpackPVD(await gunzipIfNeeded(await _fetchWithProgress('/data/' + file)), Int32Array); }
     catch { continue; }
     if (pk.stepMs !== 1000 || pk.nCh < 2) continue;
-    const s0 = Math.round((pk.startMs + ALT_TZ_SHIFT_MS - REAL_TL_START_MS) / 1000);
-    for (let i = 0; i < pk.n; i++) {
-      const j = s0 + i;
-      if (j < 0 || j >= pairCount) continue;
-      out[j * 2] = pk.data[i * pk.nCh];
-      out[j * 2 + 1] = pk.data[i * pk.nCh + 1];
-    }
+    out.push({ ...pk, s0: Math.round((pk.startMs + ALT_TZ_SHIFT_MS - REAL_TL_START_MS) / 1000) });   // s0: first pair it covers
   }
+  return out;
 }
 
 // Channel Ahead (and Flare's takeover counts): every lead change, computed from the
@@ -1626,10 +1722,10 @@ async function _applyRealPatches(out, pairCount) {
 let _gapCrossings = null;
 function _computeGapCrossings(buf) {
   const out = [];
-  let tsAhead = buf[1] > buf[0];
+  let tsAhead = buf.at(1) > buf.at(0);
   if (tsAhead) out.push(DATA_100M ? M100_TS_LEAD_SINCE : REAL_DATA_START_MS);
   for (let i = 1; i < REAL_DATA_PAIR_COUNT; i++) {
-    const a = buf[i * 2 + 1] > buf[i * 2];
+    const a = buf.at(i * 2 + 1) > buf.at(i * 2);
     if (a !== tsAhead) { out.push(REAL_DATA_START_MS + i * 1000); tsAhead = a; }
   }
   return out;
@@ -1656,7 +1752,7 @@ function lowestGapAt(t) {
   let c = _lowGap;
   if (!c || c.buf !== buf) c = _lowGap = { buf, end: -1, gap: Infinity, lows: [] };
   for (let i = c.end + 1; i <= end; i++) {
-    const g = buf[i * 2] - buf[i * 2 + 1];
+    const g = buf.at(i * 2) - buf.at(i * 2 + 1);
     if (g < c.gap) { c.gap = g; c.lows.push(i); }
   }
   if (end > c.end) c.end = end;
@@ -1666,7 +1762,7 @@ function lowestGapAt(t) {
     if (c.lows[mid] <= end) lo = mid; else hi = mid - 1;
   }
   const idx = c.lows[lo];
-  return { gap: buf[idx * 2] - buf[idx * 2 + 1], t: REAL_DATA_START_MS + idx * 1000 };
+  return { gap: buf.at(idx * 2) - buf.at(idx * 2 + 1), t: REAL_DATA_START_MS + idx * 1000 };
 }
 
 // Lowest Today shows only when more than this far under the gap at the start of the day.
@@ -1680,7 +1776,7 @@ function lowestGapBetween(t0, t1) {
   const i1 = Math.min(REAL_DATA_PAIR_COUNT - 1, Math.floor((t1 - REAL_DATA_START_MS) / 1000));
   let gap = Infinity, idx = -1;
   for (let i = i0; i <= i1; i++) {
-    const g = buf[i * 2] - buf[i * 2 + 1];
+    const g = buf.at(i * 2) - buf.at(i * 2 + 1);
     if (g < gap) { gap = g; idx = i; }
   }
   return idx < 0 ? null : { gap, t: REAL_DATA_START_MS + idx * 1000 };
@@ -1697,7 +1793,7 @@ function _computeAltVoteSchedule(buf) {
   if (!ftv.length) return null;
   const at = (scenMs) => {
     const i = Math.round((scenMs + ALT_TZ_SHIFT_MS - REAL_DATA_START_MS) / 1000);
-    return (i >= 0 && i < REAL_DATA_PAIR_COUNT) ? [buf[i * 2], buf[i * 2 + 1]] : null;
+    return (i >= 0 && i < REAL_DATA_PAIR_COUNT) ? [buf.at(i * 2), buf.at(i * 2 + 1)] : null;
   };
   const anchorFtv = Math.round((VOTE_ANCHOR_T - ftv[0][0]) / VOTE_MS_PER_DAY);
   let pdp = VOTE_ANCHOR_PDP, ts = VOTE_ANCHOR_TS;
@@ -1720,9 +1816,9 @@ let _realDataGen = 0;
 let _realDataFile = null;     // file the installed _realDataBuf came from
 let _realDataVersion = 0;     // bumped per installed buffer; the app's realDataReady holds it
 async function _load100M() {
-  const buf = await _fetchRealSeries(M100_FILE);
-  if (buf.length !== M100_PAIR_COUNT * 2) throw new Error('unexpected 100M data length');
-  return buf;
+  const pk = await _openPacked(M100_FILE);
+  if (pk.n !== M100_PAIR_COUNT) throw new Error('unexpected 100M data length');
+  return _pairSeriesOf(pk);
 }
 const _fetchSeriesFor = (file, mode) => mode === '100m' ? _load100M()
   : mode === 'alt' ? _loadMergedExport(file, ALT_DS.file, _altPairCount(ALT_DS))
@@ -1730,6 +1826,11 @@ const _fetchSeriesFor = (file, mode) => mode === '100m' ? _load100M()
 // Installs a loaded buffer (for the current DATA_MODE) with everything computed from it.
 function _installRealData(buf, file) {
   _realDataBuf = buf;
+  // Caches keyed by the previous buffer would keep it (and themselves) in memory.
+  _lowGap = null;
+  _expPyrCache.clear();
+  _expPyrBuf = buf;
+  for (const c of _exact100m) c.buf = null;
   _realDataFile = file;
   _realDataVersion++;
   _gapCrossings = _computeGapCrossings(buf);
@@ -1752,6 +1853,7 @@ function _loadRealData(onDone, file = 'every_second_counts_pvt.pvd.gz') {
 
 function _reloadRealData(file, onDone) {
   _realDataBuf = null;
+  _lowGap = null;
   _realDataLoading = false;
   _loadRealData(onDone, file);
 }
@@ -1761,7 +1863,7 @@ function realDataAt(t) {
   if (!_realDataBuf) return null;
   if (t < REAL_DATA_START_MS || t > REAL_DATA_END_MS) return null;
   const idx = Math.max(0, Math.min(REAL_DATA_PAIR_COUNT - 1, Math.floor((t - REAL_DATA_START_MS) / 1000)));
-  return { pdp: _realDataBuf[idx * 2], ts: _realDataBuf[idx * 2 + 1] };
+  return { pdp: _realDataBuf.at(idx * 2), ts: _realDataBuf.at(idx * 2 + 1) };
 }
 
 // realDataAt with a linear blend between neighbouring seconds (fractional values).
@@ -1772,7 +1874,7 @@ function realDataAtLerp(t) {
   if (t < REAL_DATA_START_MS || t > REAL_DATA_END_MS) return null;
   const pos = Math.max(0, Math.min(REAL_DATA_PAIR_COUNT - 1, (t - REAL_DATA_START_MS) / 1000));
   const i = Math.floor(pos), j = Math.min(REAL_DATA_PAIR_COUNT - 1, i + 1), f = pos - i;
-  return { pdp: lerp(_realDataBuf[i * 2], _realDataBuf[j * 2], f), ts: lerp(_realDataBuf[i * 2 + 1], _realDataBuf[j * 2 + 1], f) };
+  return { pdp: lerp(_realDataBuf.at(i * 2), _realDataBuf.at(j * 2), f), ts: lerp(_realDataBuf.at(i * 2 + 1), _realDataBuf.at(j * 2 + 1), f) };
 }
 
 // 100M: {pdp, ts} before its data starts, for long lookbacks. Hourly real counts (labelled
@@ -1795,7 +1897,7 @@ function m100HistoryAt(t) {
 // then the extension export - the buffer used with Alt Scenario off), stored only from the
 // first second where they differ (_excessStart); every earlier second is 0. Built on demand
 // (Show Excess / Charts Show Excess) for the installed Alt buffer (_excessForVersion).
-let _excessBuf = null;        // Int32Array [pdp, ts] per second from _excessStart
+let _excessBuf = null;        // PairSeries [pdp, ts] per second from _excessStart
 let _excessStart = 0;         // pair index of _excessBuf's first entry
 let _excessForVersion = 0;    // _realDataVersion the excess was built from
 let _excessLoading = false;
@@ -1812,9 +1914,9 @@ function _loadExcess(onDone) {
       if (ver !== _realDataVersion || !ALT_SCEN) { onDone?.(); return; }
       const n = Math.min(alt.length, otl.length) >> 1;
       let s = 0;
-      while (s < n && alt[s * 2] === otl[s * 2] && alt[s * 2 + 1] === otl[s * 2 + 1]) s++;
-      const ex = new Int32Array((n - s) * 2);
-      for (let k = 0; k < ex.length; k++) ex[k] = alt[s * 2 + k] - otl[s * 2 + k];
+      while (s < n && alt.at(s * 2) === otl.at(s * 2) && alt.at(s * 2 + 1) === otl.at(s * 2 + 1)) s++;
+      const ex = new PairSeries(n - s);
+      for (let k = 0; k < ex.length; k++) ex.set(k, alt.at(s * 2 + k) - otl.at(s * 2 + k));
       _excessBuf = ex; _excessStart = s; _excessForVersion = ver;
       onDone?.();
     })
@@ -1824,7 +1926,7 @@ function _loadExcess(onDone) {
 const _exVal = (i, c) => {
   if (i < _excessStart) return 0;
   const k = (i - _excessStart) * 2 + c;
-  return k < _excessBuf.length ? _excessBuf[k] : _excessBuf[_excessBuf.length - 2 + c];
+  return _excessBuf.at(k < _excessBuf.length ? k : _excessBuf.length - 2 + c);
 };
 // {pdp, ts} excess at time t (same indexing as realDataAt), or null if not built / out of range.
 function excessAt(t) {
@@ -1847,7 +1949,7 @@ function _loadRawAlt(onDone) {
   fetch('/data/' + _RAW_FILE)
     .then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); })
     .then(gunzipIfNeeded)
-    .then(ab => { _rawAltBuf = unpackPVD(ab, Uint32Array).data; flush(); })
+    .then(ab => { _rawAltBuf = _pairSeriesOf(openPVD(ab)); flush(); })
     .catch(flush);
 }
 function rawAltAt(t) {
@@ -1855,7 +1957,7 @@ function rawAltAt(t) {
   if (t < REAL_DATA_START_MS || t > REAL_DATA_END_MS) return null;
   const idx = Math.max(0, Math.min(REAL_DATA_PAIR_COUNT - 1, Math.floor((t - REAL_DATA_START_MS) / 1000)));
   if (idx * 2 + 1 >= _rawAltBuf.length) return null;   // raw file covers the real binary only (not the extension)
-  return { pdp: _rawAltBuf[idx * 2], ts: _rawAltBuf[idx * 2 + 1] };
+  return { pdp: _rawAltBuf.at(idx * 2), ts: _rawAltBuf.at(idx * 2 + 1) };
 }
 
 
@@ -2616,11 +2718,11 @@ const ALL_MODES = [
 // right, with 1x sitting exactly at slider position 0 (the geometric
 // center). Three decades on either side keeps the popular round
 // values (0.25, 0.5, 1, 2, 4, 10, 100, 1000) reachable to within
-// ~2% at step=0.01.
+// ~2% at step=0.01. Only the slider ends at 1000x: the typed field takes any higher speed,
+// and the slider then rests at its right end.
 const MULT_LOG_MIN = -3; // log10(0.001)
 const MULT_LOG_MAX = 3;  // log10(1000)
 const MULT_MIN = 0.001;
-const MULT_MAX = 1000;
 // Single source of truth for the RT cadence: the gap between value updates (the
 // tick interval) AND the odometer roll duration must be identical, or the roll
 // can't keep up with the ticks. periodSec is the update interval in sim-seconds at
@@ -2640,7 +2742,9 @@ const rtRollDuration = (periodSec, em) => {
 // Odometer roll length: the tick period, capped at 2 sim-seconds (a 3s interval
 // still rolls for 2s, then holds until the next tick).
 const RT_ROLL_MAX_SEC = 2;
-const rtRollAnimDuration = (periodSec, em) => rtRollDuration(Math.min(periodSec, RT_ROLL_MAX_SEC), em);
+// No floor here: at high speeds the counters need the true length (see playOdoSnapshots).
+const rtRollAnimDuration = (periodSec, em) => Math.min(periodSec, RT_ROLL_MAX_SEC) * 1000 / (em > 0 ? em : 1);
+let _odoIntervalSec = 2;   // the counter update interval, for playOdoSnapshots
 
 // Chart update tween: on each new chart time (RT tick) the x-axis eases over to the
 // new time and the y-axis range eases to its new bounds (durMs, ease-out), then holds
@@ -2697,7 +2801,7 @@ const MultInput = ({ value, onChange, label }) => {
   useEffect(() => { if (document.activeElement !== ref.current) setText(_multStr(value)); }, [value]);
   return (
     <span className="pb-group" style={{gap:4}}><input ref={ref} type="text" inputMode="decimal" value={text}
-      onChange={e=>{ const s=e.target.value; setText(s); const v=parseFloat(s); if(!isNaN(v)&&v>=MULT_MIN&&v<=MULT_MAX)onChange(v); }}
+      onChange={e=>{ const s=e.target.value; setText(s); const v=parseFloat(s); if(Number.isFinite(v)&&v>=MULT_MIN)onChange(v); }}
       onBlur={()=>setText(_multStr(value))}
       onKeyDown={e=>{ if(e.key==="Enter")e.target.blur(); }}
       aria-label={label} className="pb-input pb-num"/>x</span>
@@ -2717,8 +2821,8 @@ function playbackReducer(state, action) {
     case "SET_DESYNC": return { ...state, desync: Math.max(0, Math.min(1, action.value)) };
     case "TOGGLE_MINUTE_SNAP": return { ...state, minuteSnap: !state.minuteSnap };
     case "BUMP_SEEK": return { ...state, seekToken: state.seekToken + 1 };
-    case "SET_MULT": return { ...state, mult: Math.max(MULT_MIN, Math.min(MULT_MAX, action.mult)) };
-    case "SET_HIDDEN_MULT": return { ...state, hiddenMult: Math.max(MULT_MIN, Math.min(MULT_MAX, action.mult)) };
+    case "SET_MULT": return { ...state, mult: Math.max(MULT_MIN, action.mult) };
+    case "SET_HIDDEN_MULT": return { ...state, hiddenMult: Math.max(MULT_MIN, action.mult) };
     case "TOGGLE_DYN": return { ...state, dyn: !state.dyn };
     default: return state;
   }
@@ -2758,7 +2862,7 @@ const get100mExactMs = (col) => {   // col: 0 = PDP, 1 = TS
   if (_realDataBuf && isFinite(hr)) {
     const hi = Math.round((hr - REAL_DATA_START_MS) / 1000);
     for (let i = Math.max(0, hi - 3600); i <= hi; i++) {
-      if (_realDataBuf[i * 2 + col] >= 100000000) { ms = REAL_DATA_START_MS + i * 1000; break; }
+      if (_realDataBuf.at(i * 2 + col) >= 100000000) { ms = REAL_DATA_START_MS + i * 1000; break; }
     }
   }
   _exact100m[col] = { buf: _realDataBuf, hr, ms };
@@ -3455,6 +3559,42 @@ function cssEase(t) {
 // rAF computes frac (0->1) each frame; DOM refs mutate slot text + translateY.
 // No setState during animation = no React reconciliation. willChange:transform keeps
 // the ribbon on a GPU compositor layer so translateY changes bypass layout+paint.
+const ODO_MIN_ROLL_MS = 17;   // one frame at 60 fps
+
+// High speeds: many counter intervals pass per frame, so a frame is what a timelapse camera would
+// catch - one random instant of one interval's roll, ending at `to`. Calls show(start value, eased
+// progress) every frame until the value stops changing, then rests on `to`. A digit is caught
+// mid-turn exactly as often as it is really turning. ms: how long the from -> to change took;
+// rollSec: roll length at 1x; rollMs: at the current speed. Returns a cancel function.
+const playOdoSnapshots = ({ from, to, ms, rollSec, rollMs, ease }, show) => {
+  const share = Math.min(1, rollSec / _odoIntervalSec);   // part of each interval spent rolling
+  const start = animNow();
+  let raf;
+  const frame = () => {
+    const age = animNow() - start;
+    if (_animPausedAt != null || age > 1000) { show(to, 1); return; }
+    const intervals = Math.max(1, Math.max(ms, age) * share / rollMs);        // passed since the last change
+    const step = Math.floor((to - from) / intervals + Math.random());         // fractional: right on average
+    const phase = Math.random() / share;                                      // past 1: resting between two rolls
+    show(to - step, phase < 1 ? ease(phase) : 1);
+    raf = requestAnimationFrame(frame);
+  };
+  frame();
+  return () => cancelAnimationFrame(raf);
+};
+const drawOdoSnapshot = (root, start, to, e) => {
+  const a = Math.abs(start), b = Math.abs(to);
+  const els = root.querySelectorAll('.odo-digit');
+  els.forEach((el, i) => {
+    const div = Math.pow(10, els.length - 1 - i);
+    const from = Math.floor(a / div), rolled = from + (Math.floor(b / div) - from) * e;
+    const digit = Math.floor(rolled) % 10, frac = rolled - Math.floor(rolled);
+    el.children[0].textContent = String(digit);
+    el.children[1].textContent = String((digit + 1) % 10);
+    el.style.transform = `translateY(${-frac * 1.15}em)`;
+  });
+};
+
 const OdometerDigit = ({ fromDigit, totalSteps, duration, animKey }) => {
   const innerRef = useRef(null);
   const slot0Ref = useRef(null);
@@ -3463,10 +3603,13 @@ const OdometerDigit = ({ fromDigit, totalSteps, duration, animKey }) => {
   useLayoutEffect(() => {
     const el = innerRef.current;
     if (!el) return;
-    if (slot0Ref.current) slot0Ref.current.textContent = String(fromDigit);
-    if (slot1Ref.current) slot1Ref.current.textContent = String((fromDigit + 1) % 10);
+    // High speeds: a roll too short to play. Rest on the new digit; CasinoCounter draws snapshots.
+    const roll = totalSteps !== 0 && duration >= ODO_MIN_ROLL_MS;
+    const shown = roll ? fromDigit : ((fromDigit + totalSteps) % 10 + 10) % 10;
+    if (slot0Ref.current) slot0Ref.current.textContent = String(shown);
+    if (slot1Ref.current) slot1Ref.current.textContent = String((shown + 1) % 10);
     el.style.transform = 'translateY(0)';
-    if (totalSteps === 0) return;
+    if (!roll) return;
 
     const start = animNow();
     let raf;
@@ -3492,7 +3635,7 @@ const OdometerDigit = ({ fromDigit, totalSteps, duration, animKey }) => {
 
   return (
     <span style={{ display:"inline-block", height:"1em", overflow:"hidden", width:"1ch", textAlign:"center", lineHeight:1, verticalAlign:"top", marginRight:"0.0105em" }}>
-      <span ref={innerRef} style={{ display:"block", WebkitBackfaceVisibility:"hidden", backfaceVisibility:"hidden", willChange:"transform" }}>
+      <span ref={innerRef} className="odo-digit" style={{ display:"block", WebkitBackfaceVisibility:"hidden", backfaceVisibility:"hidden", willChange:"transform" }}>
         <span ref={slot0Ref} style={{ display:"block", height:"1.15em", lineHeight:1 }}>{fromDigit}</span>
         <span ref={slot1Ref} style={{ display:"block", height:"1.15em", lineHeight:1 }}>{(fromDigit + 1) % 10}</span>
       </span>
@@ -3533,22 +3676,28 @@ const CasinoCounter =({ value, signed, duration = 3400, seekToken = 0, decimals 
   const prevRef = useRef(num || 0);
   const lastSeekRef = useRef(seekToken);
   const animKeyRef = useRef(0);
-  const [display, setDisplay] = useState({ from: num || 0, to: num || 0, key: 0 });
+  const [display, setDisplay] = useState({ from: num || 0, to: num || 0, key: 0, ms: 0 });
+  const rootRef = useRef(null), changedAtRef = useRef(animNow());
 
   useEffect(() => {
     if (num == null) return;
     const seekHappened = lastSeekRef.current !== seekToken;
     lastSeekRef.current = seekToken;
-    if (seekHappened) {
-      prevRef.current = num;
-      setDisplay({ from: num, to: num, key: ++animKeyRef.current });
-      return;
-    }
     const from = Math.round(prevRef.current), to = num;
     prevRef.current = to;
-    if (from === to) return;
-    setDisplay({ from, to, key: ++animKeyRef.current });
+    if (from === to && !seekHappened) return;
+    const now = animNow(), ms = now - changedAtRef.current;   // ms: how long this change took
+    changedAtRef.current = now;
+    setDisplay({ from: seekHappened ? to : from, to, key: ++animKeyRef.current, ms });
   }, [num, seekToken]);
+
+  // High speeds: a new random instant every frame until the value stops changing.
+  useLayoutEffect(() => {
+    const root = rootRef.current, { from, to, ms } = display;
+    if (!root || from === to || duration >= ODO_MIN_ROLL_MS) return;
+    return playOdoSnapshots({ from, to, ms, rollSec: RT_ROLL_MAX_SEC, rollMs: duration, ease: cssEase },
+      (start, e) => drawOdoSnapshot(root, start, to, e));
+  }, [display.key]);
 
   if (num == null) return <span>{"-"}</span>;
 
@@ -3561,10 +3710,10 @@ const CasinoCounter =({ value, signed, duration = 3400, seekToken = 0, decimals 
   let dIdx = 0;
 
   return (
-    <span className="casino" style={CASINO_ROOT_STYLE}>
+    <span ref={rootRef} className="casino" style={CASINO_ROOT_STYLE}>
       {prefix && <span style={CASINO_SIGN_STYLE}>{prefix}</span>}
       {formatted.split("").map((ch, i) => {
-        if (ch === "," || ch === ".") return <span key={"c"+i} style={CASINO_SEP_STYLE}>{ch}</span>;
+        if (ch === ","|| ch === ".") return <span key={"c"+i} style={CASINO_SEP_STYLE}>{ch}</span>;
         const power = numDigits - 1 - dIdx; dIdx++;
         const div = Math.pow(10, power);
         const fromDigit = Math.floor(absFrom / div) % 10;
@@ -3741,6 +3890,7 @@ const FlareCasinoCounter = ({ value, signed, seekToken = 0, mult = 1, compact = 
   const rafRef = useRef(null);
   const lastSeekRef = useRef(seekToken);
   const [state, setState] = useState({ val: num || 0, from: num || 0, to: num || 0 });
+  const changedAtRef = useRef(animNow());
   const effectiveMult = mult > 0 ? mult : 1;
   const rollMs = FLARE_DURATION_MS / effectiveMult;
 
@@ -3755,9 +3905,14 @@ const FlareCasinoCounter = ({ value, signed, seekToken = 0, mult = 1, compact = 
       return;
     }
     const from = Math.round(dispRef.current), to = num;
-    if (from === to) return;
+    if (from === to) { setState({ val: to, from: to, to }); return; }
     dispRef.current = to;
-    const startTime = animNow();
+    const startTime = animNow(), ms = startTime - changedAtRef.current;
+    changedAtRef.current = startTime;
+    if (rollMs < ODO_MIN_ROLL_MS) {
+      return playOdoSnapshots({ from, to, ms, rollSec: FLARE_DURATION_MS / 1000, rollMs, ease: _easeOutCubic },
+        (start, e) => setState({ val: start + (to - start) * e, from: start, to }));
+    }
     const tick = () => {
       const t = Math.min(1, (animNow() - startTime) / rollMs);
       const e = 1 - Math.pow(1 - t, 3);
@@ -5578,7 +5733,7 @@ const expValueFns = (kind, lbSec, strip, perMin, excess = false) => {
   return fns;
 };
 // excess: read the Excess vs OTL series (Alt minus OTL) instead of the loaded data.
-const _expSrc = (excess) => excess ? _exVal : (i, c) => _realDataBuf[i * 2 + c];
+const _expSrc = (excess) => excess ? _exVal : (i, c) => _realDataBuf.at(i * 2 + c);
 const _expRawValueFns = (kind, lbSec, strip, excess = false) => {
   const v2 = _expSrc(excess), cum = excess ? getExCumAudit : getRdCumAudit;
   if (kind === "subs") return [(i) => v2(i, 0), (i) => v2(i, 1)];
@@ -5601,8 +5756,9 @@ let _expPyrBuf = null;
 const _expBuildBase = (kind, lbSec, strip, s, pmMode, excess = false) => {
   const v2 = _expSrc(excess), N = REAL_DATA_PAIR_COUNT;
   const nb = Math.ceil(N / EXP_BASE);
-  // Float so /min (fractional) values survive.
-  const mn = new Float64Array(nb).fill(Infinity), mx = new Float64Array(nb).fill(-Infinity);
+  // Counts are whole numbers; float only so /min (fractional) values survive.
+  const Arr = pmMode ? Float32Array : Int32Array;
+  const mn = new Arr(nb).fill(2147483647), mx = new Arr(nb).fill(-2147483648);
   const ring = pmMode === 2 ? new Float64Array(60) : null;   // trailing-60s window for "1min avg"
   let rSum = 0, rN = 0, rHead = 0;
   const audits = (kind === "gain" && strip) ? (excess ? (s === 0 ? _exAuditPdp : _exAuditTs) : (s === 0 ? _rdAuditPdp : _rdAuditTs)) : null;
@@ -5648,7 +5804,7 @@ const _expPyramid = (kind, lbSec, strip, perMin, excess = false) => {
     const levels = [_expBuildBase(kind, lbSec, strip, s, pmMode, excess)];
     while (levels[levels.length - 1].mn.length > 1) {
       const p = levels[levels.length - 1], m = Math.ceil(p.mn.length / 2);
-      const mn = new Float64Array(m), mx = new Float64Array(m);
+      const mn = new p.mn.constructor(m), mx = new p.mn.constructor(m);
       for (let k = 0; k < m; k++) {
         const a = 2 * k, c = a + 1 < p.mn.length ? a + 1 : a;
         mn[k] = p.mn[a] < p.mn[c] ? p.mn[a] : p.mn[c];
@@ -5658,7 +5814,7 @@ const _expPyramid = (kind, lbSec, strip, perMin, excess = false) => {
     }
     series.push(levels);
   }
-  if (_expPyrCache.size >= 4) _expPyrCache.delete(_expPyrCache.keys().next().value);
+  if (_expPyrCache.size >= 2) _expPyrCache.delete(_expPyrCache.keys().next().value);
   _expPyrCache.set(key, series);
   return series;
 };
@@ -5767,6 +5923,7 @@ const ChartExplorer = ({ spec, curTime, ready, onClose, onSeek, dc, dev, chan, c
     }, pyrBuiltRef.current ? 30 : EXPAND_MS + 40);
     return () => clearTimeout(id);
   }, [ready, spec.kind, lbSec, spec.strip, spec.perMin, spec.excess]);
+  useEffect(() => () => _expPyrCache.clear(), []);   // ~45 MB per chart: only kept while the Explorer is open
 
   useLayoutEffect(() => {
     const el = wrapRef.current;
@@ -7383,13 +7540,24 @@ export default function SocialBladeLive() {
     }
   }, [view, isRTMode, desync, minuteSnap]);
 
-  // Load smooth_report.json when patch editor opens (once per session)
+  // Load smooth_report.json (~2 million windows) when the patch editor opens, as one
+  // channel-tagged, time-sorted list per tab; freed again when the editor closes.
   useEffect(() => {
-    if (!patchEditorOpen || smoothReport !== null || smoothReportLoading) return;
+    if (!patchEditorOpen) {
+      // Emptied, not just dropped: React keeps the previous render's state reachable.
+      if (smoothReport !== null) { smoothReport.freezes.length = smoothReport.jitter.length = 0; setSmoothReport(null); }
+      return;
+    }
+    if (smoothReport !== null || smoothReportLoading) return;
+    const merge = (d, key) => {
+      const out = [];
+      for (const channel of ['pdp', 'ts']) for (const w of d[channel]?.[key] || []) { w.channel = channel; out.push(w); }
+      return out.sort((a, b) => a.start_ms - b.start_ms);
+    };
     setSmoothReportLoading(true);
     fetch('/data/smooth_report.json')
       .then(r => r.ok ? r.json() : null)
-      .then(d => { setSmoothReport(d); setSmoothReportLoading(false); })
+      .then(d => { setSmoothReport(d && { freezes: merge(d, 'freeze_windows'), jitter: merge(d, 'jitter_bursts') }); setSmoothReportLoading(false); })
       .catch(() => setSmoothReportLoading(false));
   }, [patchEditorOpen, smoothReport, smoothReportLoading]);
 
@@ -7437,15 +7605,21 @@ export default function SocialBladeLive() {
 
   // Build the Excess vs OTL buffer on demand (Alt Scenario on and either Excess toggle on).
   useEffect(() => {
-    if (!ALT_SCEN || !realDataReady || !(showExcess || chartsExcess)) return;
+    if (!ALT_SCEN || !(showExcess || chartsExcess)) { _excessBuf = null; setExcessReady(0); return; }   // not shown: free it
+    if (!realDataReady) return;
     _loadExcess(() => setExcessReady(_excessValid() ? _excessForVersion : 0));
   }, [showExcess, chartsExcess, realDataReady]);
 
-  // Load raw alt buffer on demand for delta chart.
+  // Load raw alt buffer on demand for delta chart / Neighbor fit overlay (100M is already raw).
   useEffect(() => {
-    if (!dashRawDelta && !(devEstFit && !rawMode)) return;
+    if (DATA_100M || view !== 'dashboard' || (!dashRawDelta && !(devEstFit && !rawMode))) {   // drawn on the Dashboard only
+      _rawAltBuf = null; _estFitCacheBuf = null; _estFitModelCache.clear();   // not needed now: free it
+      setRawAltReady(false);
+      return;
+    }
+    if (!realDataReady) return;   // after the main data, so the two loads don't peak together
     _loadRawAlt(() => setRawAltReady(!!_rawAltBuf));
-  }, [dashRawDelta, devEstFit, rawMode]);
+  }, [view, dashRawDelta, devEstFit, rawMode, realDataReady]);
 
 
   const [rtDisplay, setRtDisplay] = useState({ pt:null, tt:null, sb:null, ftv:null, gap:null });
@@ -7746,19 +7920,22 @@ export default function SocialBladeLive() {
     if (gEnd != null) pts.push({ t: tEnd, g: gEnd });
     return pts;
   };
+  const _musicVsTs = !ALT_SCEN || curTime >= TS_LEAD_TS;   // matches showTsOverMode
+  const _musicNeedTs  = _musicOn && (DATA_100M || _musicVsTs);
+  const _musicNeedPdp = _musicOn && !DATA_100M && !_musicVsTs;
   const _musicStep1h = (useNoise ? Math.max(1, Math.round(rtPeriodSec)) : 60) * 1000;
-  const musicPdpGap1hData = useMemo(() => _musicGapRange('pdp', tMinGap1h, gapTime, _musicStep1h, true),
-    [_musicOn, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
-  const musicTsGap1hData = useMemo(() => _musicGapRange('ts', tMinGap1h, gapTime, _musicStep1h, true),
-    [_musicOn, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
-  const musicPdpGap1dData = useMemo(() => _musicGapRange('pdp', tMinGap1d, _gap1dKey * _gap1dQuantum, _gap1dStep, true),
-    [_musicOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
-  const musicTsGap1dData = useMemo(() => _musicGapRange('ts', tMinGap1d, _gap1dKey * _gap1dQuantum, _gap1dStep, true),
-    [_musicOn, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
-  const musicPdpHistGapData = useMemo(() => _musicGapRange('pdp', _histTStart, _histKey * _histQuantum, _histStep, false),
-    [_musicOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
-  const musicTsHistGapData = useMemo(() => _musicGapRange('ts', _histTStart, _histKey * _histQuantum, _histStep, false),
-    [_musicOn, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
+  const musicPdpGap1hData = useMemo(() => _musicNeedPdp ? _musicGapRange('pdp', tMinGap1h, gapTime, _musicStep1h, true) : [],
+    [_musicNeedPdp, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
+  const musicTsGap1hData = useMemo(() => _musicNeedTs ? _musicGapRange('ts', tMinGap1h, gapTime, _musicStep1h, true) : [],
+    [_musicNeedTs, tMinGap1h, gapTime, useNoise, rtPeriodSec, realDataReady]);
+  const musicPdpGap1dData = useMemo(() => _musicNeedPdp ? _musicGapRange('pdp', tMinGap1d, _gap1dKey * _gap1dQuantum, _gap1dStep, true) : [],
+    [_musicNeedPdp, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
+  const musicTsGap1dData = useMemo(() => _musicNeedTs ? _musicGapRange('ts', tMinGap1d, _gap1dKey * _gap1dQuantum, _gap1dStep, true) : [],
+    [_musicNeedTs, tMinGap1d, _gap1dKey, _gap1dQuantum, _gap1dStep, useNoise, realDataReady]);
+  const musicPdpHistGapData = useMemo(() => _musicNeedPdp ? _musicGapRange('pdp', _histTStart, _histKey * _histQuantum, _histStep, false) : [],
+    [_musicNeedPdp, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
+  const musicTsHistGapData = useMemo(() => _musicNeedTs ? _musicGapRange('ts', _histTStart, _histKey * _histQuantum, _histStep, false) : [],
+    [_musicNeedTs, _histTStart, _histKey, _histQuantum, _histStep, useNoise, realDataReady]);
   const ticksGap1h = useMemo(() => get15MinTicks(tMinGap1h, gapTime), [tMinGap1h, gapTime]);
 
   // effectiveMult: mult scaled by dyn speed. Declared as `let` so it can be
@@ -7807,7 +7984,6 @@ export default function SocialBladeLive() {
   const _sDomGap1d   = useSmoothBounds(roundDomain(domGap1d),   smoothDur, sbSmoothEnabled);
   // SB V2 Music gap sparklines (Music/PDP, or Music/TS once TS leads): same rounded,
   // eased bounds as the PDP/TS gap charts.
-  const _musicVsTs = !ALT_SCEN || curTime >= TS_LEAD_TS;   // matches showTsOverMode
   const domMusicGap1h = useMemo(() => getRange(_musicVsTs ? musicTsGap1hData : musicPdpGap1hData, ["g"], tMinGap1h, gapTime, null),
     [_musicVsTs, musicTsGap1hData, musicPdpGap1hData, tMinGap1h, gapTime]);
   const domMusicGap1d = useMemo(() => getRange(_musicVsTs ? musicTsGap1dData : musicPdpGap1dData, ["g"], tMinGap1d, gapTime, null),
@@ -8226,6 +8402,7 @@ export default function SocialBladeLive() {
   const simSpeed = effectiveSpeed ?? shownMult * modeBaseSec;
   const simSpeedLabel = simSpeed.toLocaleString("en-US", { maximumFractionDigits: simSpeed < 10 ? 3 : simSpeed < 100 ? 1 : 0 }) + "s/s";
   const dur = rtRollAnimDuration(rtInterval, effectiveMult);
+  _odoIntervalSec = rtInterval;
 
   // LAYOUT: SocialBlade counter helper - see LAYOUTS.md
   const renderCounter = (value) => {
@@ -9154,7 +9331,7 @@ export default function SocialBladeLive() {
     for (let t = tStart; t <= tEnd; t += 1000) {
       const idx = Math.max(0, Math.min(REAL_DATA_PAIR_COUNT - 1, Math.floor((t - REAL_DATA_START_MS) / 1000)));
       if (idx*2+1 >= _rawAltBuf.length) break;   // raw file ends where the extension starts
-      out.push({ t, pdp: _rawAltBuf[idx*2] - _realDataBuf[idx*2], ts: _rawAltBuf[idx*2+1] - _realDataBuf[idx*2+1] });
+      out.push({ t, pdp: _rawAltBuf.at(idx*2) - _realDataBuf.at(idx*2), ts: _rawAltBuf.at(idx*2+1) - _realDataBuf.at(idx*2+1) });
     }
     return out;
   }, [view, dashShowCharts, dashRawDelta, rawMode, realDataReady, rawAltReady, curTime]);
@@ -9275,7 +9452,7 @@ export default function SocialBladeLive() {
         title: expDispTitle(explorer) }} curTime={curTime}
         charts={expCharts} chartKey={_expChartKey(explorer)} onPickChart={pickExplorerChart} ready={exChartsOn ? excessReady : realDataReady} onClose={closeExplorer}
         onSeek={(ts) => { const p = tsToPos(Math.max(REAL_DATA_START_MS, Math.min(REAL_DATA_END_MS, ts))); setPos(p); posRef.current = p; dispatch({type:"STOP"}); clearRT(); dispatch({type:"BUMP_SEEK"}); }}
-        dc={eDC} dev={devMode} chan={dashChanFilter} estCharts={devEstCharts} estMethod={devEstMethod} estFit={devEstFit} estRawReady={rawMode || rawAltReady}/>
+        dc={eDC} dev={devMode} chan={dashChanFilter} estCharts={devEstCharts} estMethod={devEstMethod} estFit={devEstFit} estRawReady={rawMode || rawAltReady || DATA_100M}/>
     </DashExpandOverlay>,
     document.body);
 
@@ -10158,7 +10335,7 @@ export default function SocialBladeLive() {
             </label>}
             {/* Mult slider in log10-space: -1..2 = 0.1x..100x; 0 = 1x centered */}
             <div className="pb-field"><span>Playback speed</span>
-              <input type="range" className="pb-range" aria-label="Playback speed" aria-valuetext={parseFloat(shownMult.toFixed(2))+"x"} min={MULT_LOG_MIN} max={MULT_LOG_MAX} step={0.01} value={Math.log10(shownMult)} style={{"--fill":"#6fcf8a","--p":(Math.log10(shownMult)-MULT_LOG_MIN)/(MULT_LOG_MAX-MULT_LOG_MIN)}} onChange={e=>dispatch({type:"SET_MULT",mult:Math.pow(10,parseFloat(e.target.value))})} onMouseUp={e=>e.target.blur()}/>
+              <input type="range" className="pb-range" aria-label="Playback speed" aria-valuetext={parseFloat(shownMult.toFixed(2))+"x"} min={MULT_LOG_MIN} max={MULT_LOG_MAX} step={0.01} value={Math.log10(shownMult)} style={{"--fill":"#6fcf8a","--p":Math.min(1,(Math.log10(shownMult)-MULT_LOG_MIN)/(MULT_LOG_MAX-MULT_LOG_MIN))}} onChange={e=>dispatch({type:"SET_MULT",mult:Math.pow(10,parseFloat(e.target.value))})} onMouseUp={e=>e.target.blur()}/>
               <MultInput label="Playback speed multiplier" value={shownMult} onChange={v=>dispatch({type:"SET_MULT",mult:v})}/>
             </div>
             {devMode && <div className="pb-field" title="Multiplies the real speed without changing the displayed speed"><span>Hidden</span>
@@ -10176,13 +10353,13 @@ export default function SocialBladeLive() {
               {[{id:"socialblade",label:"SocialBlade"},{id:"flare",label:"Flare"},{id:"dashboard",label:"Dashboard"}].map(opt=>
                 <button type="button" key={opt.id} aria-pressed={view===opt.id} onClick={()=>setView(opt.id)}>{opt.label}</button>)}
             </div>
-            {/* DATA: Real Data, one entry per scenario (each at its own URL), 100M on localhost; swaps the data in place */}
+            {/* DATA: Real Data, one entry per scenario (each at its own URL), and 100M; swaps the data in place */}
             <select className="pb-btn" data-mode={DATA_100M?"100m":ALT_SCEN?"alt":undefined} aria-label="Data" aria-busy={!!altSwitching} disabled={!!altSwitching}
               value={DATA_100M ? "100m" : ALT_SCEN ? "scen:" + altDsId : "real"} onChange={(e) => { if (_pickDataMode(e.target.value)) setAltSwitching(true); }}
               title={DATA_100M ? "100M: just Aug 18 00:00 - Aug 30 00:00 EDT, separate from the other data" : ALT_SCEN ? `Alternate '${_scenName(ALT_DS)}' scenario, from ${_altStartText()}` : "Real data"}>
               <option value="real">Real Data</option>
               {ALT_DATASETS.filter((d, i) => ALT_DATASETS.findIndex(x => _scenSlug(x) === _scenSlug(d)) === i).map(d => <option key={d.id} value={"scen:" + d.id}>{_scenName(d)}</option>)}
-              {(DEV_MODE_ALLOWED || DATA_100M) && <option value="100m">100M</option>}
+              <option value="100m">100M</option>
             </select>
             {/* SETTINGS: everything specific to the current view, in a popover */}
             <button type="button" className="pb-btn" popovertarget="cfg-panel" title={viewName + " settings"}>
@@ -10671,6 +10848,29 @@ export default function SocialBladeLive() {
           tblHdrH: 38, tblRowH: 24,
           tblRows: ["1 min avg","5 min avg","1 hr avg","12 hr avg","1 day avg","2 day avg","3 day avg","5 day avg","7 day avg","14 day avg","30 day avg"],
         };
+        // One half of the middle column (x 547 - 942): 1hr and 1 Day sparklines, gap title, history chart.
+        // Everything ends on the same right edge (922) and stays inside [top, top + height].
+        const gapPanel = ({ top, height, data1h, dom1h, data1d, dom1d, histData, ySoft, title }) => {
+          const spark = (left, label, data, xMin, dom) => (<>
+            <div style={{ position:"absolute", left, top:top+14, width:175, textAlign:"center", fontWeight:400, fontSize:15, lineHeight:"18px", color:"#fff" }}>{label}</div>
+            <div style={{ position:"absolute", left, top:top+37, width:175, height:66 }}>
+              <SbHighchart width={175} height={66} data={data} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
+                xMin={xMin} xMax={gapTime} yMin={dom[0]} yMax={dom[1]}/>
+            </div>
+          </>);
+          return (<>
+            {spark(555, "1hr Sub Gap", data1h, tMinGap1h, dom1h)}
+            {spark(747, "1 Day Sub Gap", data1d, tMinGap1d, dom1d)}
+            <div style={{ position:"absolute", left:547, top:top+109, width:395, textAlign:"center", whiteSpace:"nowrap", fontWeight:500, fontSize:20, lineHeight:"25px", color:"#fff" }}>{title}</div>
+            <div style={{ position:"absolute", left:535, top:top+138, width:407, height:height-141 }}>
+              <SbHighchart width={407} height={height-141} data={histData} color={gapBlue} lineWidth={2} margin={[8,20,22,62]}
+                xMin={tMinHist} xMax={gapTime} yNice ySoft={ySoft}
+                hcPlotW={507}
+                xLabels={{fontSize:10.5, color:lightGray, tick:"#D0D0D0", tickLength:7, tickPixelInterval:100, nowrap:true}}
+                yLabels={{fontSize:11, color:lightGray, grid:"#D0D0D0", tickPixelInterval:72}}/>
+            </div>
+          </>);
+        };
         // LAYOUT: SocialBlade v2 render body - see LAYOUTS.md
         return (
         <div ref={containerRef} style={{ width:1280, height:720, background:sbDark?"#000":"#fff", position:"relative", overflow:"hidden", fontFamily:"Roboto, Arial, sans-serif", color:sbDark?"#fff":"#000", margin:"0 auto", zoom:scale, border:"none" }}>
@@ -10732,32 +10932,8 @@ export default function SocialBladeLive() {
             const dom1h = DATA_100M ? _negDom(sDomMusicGap1h) : sDomMusicGap1h;   // rounded + eased, like the PDP/TS gap charts
             const dom1d = DATA_100M ? _negDom(sDomMusicGap1d) : sDomMusicGap1d;
             return (<>
-              <div style={{ position:"absolute", left:577, top:20, fontFamily:"Roboto, sans-serif", fontWeight:400, fontSize:15, color:"#fff" }}>1hr Sub Gap</div>
-              <div style={{ position:"absolute", left:784, top:20, fontFamily:"Roboto, sans-serif", fontWeight:400, fontSize:15, color:"#fff" }}>1 Day Sub Gap</div>
-              <div style={{ position:"absolute", left:571, top:44, width:175, height:75 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <SbHighchart data={top1hData} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
-              xMin={tMinGap1h} xMax={gapTime} yMin={dom1h[0]} yMax={dom1h[1]}/>
-                </ResponsiveContainer>
-              </div>
-              <div style={{ position:"absolute", left:752, top:44, width:175, height:75 }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <SbHighchart data={top1dData} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
-              xMin={tMinGap1d} xMax={gapTime} yMin={dom1d[0]} yMax={dom1d[1]}/>
-                </ResponsiveContainer>
-              </div>
-              <div style={{ position:"absolute", left:546, top:127, fontFamily:"Roboto, sans-serif", fontWeight:500, fontSize:20, color:"#fff" }}>
-                {topLabel}: {topVsLabel}: {topCurGap != null ? (topCurGap >= 0 ? "+" : "−") + Math.abs(topCurGap).toLocaleString() : "-"}
-              </div>
-              <div style={{ position:"absolute", left:473, top:172, width:469, height:225, overflow:"hidden" }}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <SbHighchart data={topHistData} color={gapBlue} lineWidth={2} margin={[0,10,50,115]}
-                    xMin={tMinHist} xMax={gapTime} yNice ySoft={topCurGap}
-                    hcPlotW={507}
-                    xLabels={{fontSize:11, color:lightGray, tick:"#D0D0D0", tickLength:7, tickPixelInterval:100}}
-                    yLabels={{fontSize:11, color:lightGray, grid:"#D0D0D0", tickPixelInterval:72}}/>
-                </ResponsiveContainer>
-              </div>
+              {gapPanel({ top:0, height:367, data1h:top1hData, dom1h, data1d:top1dData, dom1d, histData:topHistData, ySoft:topCurGap,
+                title:<>{topLabel}: {topVsLabel}: {topCurGap != null ? (topCurGap >= 0 ? "+" : "−") + Math.abs(topCurGap).toLocaleString() : "-"}</> })}
             </>);
           })()}
 
@@ -10766,32 +10942,11 @@ export default function SocialBladeLive() {
           <div style={{ position:"absolute", left:V2.sepX, top:0, width:1, height:720, background:V2.orange }}/>
 
           {/* === MIDDLE COLUMN BOTTOM: PDP/TS gap (TS/PDP = TS - PDP when AltScen is off) === */}
-          <div style={{ position:"absolute", left:587, top:381, fontFamily:"Roboto, sans-serif", fontWeight:400, fontSize:13, color:"#fff" }}>1hr Sub Gap</div>
-          <div style={{ position:"absolute", left:764, top:381, fontFamily:"Roboto, sans-serif", fontWeight:400, fontSize:13, color:"#fff" }}>1 Day Sub Gap</div>
-          <div style={{ position:"absolute", left:570, top:403, width:175, height:75 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <SbHighchart data={v2Gap1hData} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
-              xMin={tMinGap1h} xMax={gapTime} yMin={v2DomGap1h[0]} yMax={v2DomGap1h[1]}/>
-            </ResponsiveContainer>
-          </div>
-          <div style={{ position:"absolute", left:756, top:403, width:175, height:75 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <SbHighchart data={v2Gap1dData} color="#daeeff" lineWidth={1.3} margin={[1,1,1,1]}
-              xMin={tMinGap1d} xMax={gapTime} yMin={v2DomGap1d[0]} yMax={v2DomGap1d[1]}/>
-            </ResponsiveContainer>
-          </div>
-          <div style={{ position:"absolute", left:550, top:483, fontFamily:"Roboto, sans-serif", fontWeight:500, fontSize:21, color:"#fff" }}>{_v2GapFlip
-            ? <>TS/PDP Sub Gap: T-Series: {currentGap != null ? (currentGap <= 0 ? "+" : "−") + Math.abs(currentGap).toLocaleString() : "-"}</>
-            : <>PDP/TS Sub Gap: {gapLabel.replace(/^Sub Gap: /,"")}</>}</div>
-          <div style={{ position:"absolute", left:476, top:516, width:469, height:234, overflow:"hidden" }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <SbHighchart data={v2HistGapData} color={gapBlue} lineWidth={2} margin={[0,10,50,115]}
-                xMin={tMinHist} xMax={gapTime} yNice ySoft={_domExtraCP?.g != null ? (_v2GapFlip ? -_domExtraCP.g : _domExtraCP.g) : null}
-                hcPlotW={507}
-                xLabels={{fontSize:11, color:lightGray, tick:"#D0D0D0", tickLength:7, tickPixelInterval:100}}
-                yLabels={{fontSize:11, color:lightGray, grid:"#D0D0D0", tickPixelInterval:72}}/>
-            </ResponsiveContainer>
-          </div>
+          {gapPanel({ top:368, height:352, data1h:v2Gap1hData, dom1h:v2DomGap1h, data1d:v2Gap1dData, dom1d:v2DomGap1d, histData:v2HistGapData,
+            ySoft:_domExtraCP?.g != null ? (_v2GapFlip ? -_domExtraCP.g : _domExtraCP.g) : null,
+            title:_v2GapFlip
+              ? <>TS/PDP Sub Gap: T-Series: {currentGap != null ? (currentGap <= 0 ? "+" : "−") + Math.abs(currentGap).toLocaleString() : "-"}</>
+              : <>PDP/TS Sub Gap: {gapLabel.replace(/^Sub Gap: /,"")}</> })}
 
           {/* === RIGHT COLUMN === */}
           {/* SB Header Logo */}
@@ -11111,8 +11266,8 @@ export default function SocialBladeLive() {
         const startIdx = Math.max(1, Math.round((cTime - halfN * 1000 - REAL_DATA_START_MS) / 1000));
         const rows = [];
         for (let i = startIdx; i < startIdx + inspectorCount && i < REAL_DATA_PAIR_COUNT; i++) {
-          const pdp = _realDataBuf[i * 2], ts = _realDataBuf[i * 2 + 1];
-          const dPdp = pdp - _realDataBuf[(i-1)*2], dTs = ts - _realDataBuf[(i-1)*2+1];
+          const pdp = _realDataBuf.at(i * 2), ts = _realDataBuf.at(i * 2 + 1);
+          const dPdp = pdp - _realDataBuf.at((i-1)*2), dTs = ts - _realDataBuf.at((i-1)*2+1);
           rows.push({ i, t: REAL_DATA_START_MS + i * 1000, pdp, ts, dPdp, dTs });
         }
         const absDs = rows.flatMap(r=>[Math.abs(r.dPdp),Math.abs(r.dTs)]).sort((a,b)=>a-b);
@@ -11173,16 +11328,8 @@ export default function SocialBladeLive() {
         const selS   = { background:"#0d0f18", color:"#ccc", border:"1px solid #2a2d3a", borderRadius:3, padding:"2px 5px", fontSize:11, fontFamily:"monospace", cursor:"pointer" };
         const lblS   = { fontSize:9, color:"#555", fontWeight:700, letterSpacing:"0.05em", textTransform:"uppercase", whiteSpace:"nowrap" };
 
-        // Flatten smooth_report into channel-tagged arrays
-        const allFreezes = smoothReport ? [
-          ...(smoothReport.pdp?.freeze_windows || []).map(w => ({ ...w, channel:'pdp' })),
-          ...(smoothReport.ts?.freeze_windows  || []).map(w => ({ ...w, channel:'ts'  })),
-        ].sort((a,b) => a.start_ms - b.start_ms) : null;
-
-        const allJitter = smoothReport ? [
-          ...(smoothReport.pdp?.jitter_bursts || []).map(b => ({ ...b, channel:'pdp' })),
-          ...(smoothReport.ts?.jitter_bursts  || []).map(b => ({ ...b, channel:'ts'  })),
-        ].sort((a,b) => a.start_ms - b.start_ms) : null;
+        const allFreezes = smoothReport?.freezes ?? null;
+        const allJitter = smoothReport?.jitter ?? null;
 
         const invertSet = new Set(patches.invalidated_ids || []);
 

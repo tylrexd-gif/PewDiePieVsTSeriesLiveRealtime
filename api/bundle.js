@@ -130,6 +130,10 @@ function buildDataBundle() {
       try { return parseM100History(read('PVT Real Data Hourly.csv')); }
       catch (e) { return []; }
     })(),
+    M100_AUDITS: (() => {
+      try { return parseRealDataAudits(read('m100_audits.tsv')); }
+      catch (e) { return []; }
+    })(),
     YT_MUSIC_D: (() => {
       try { return parseSimpleSheet(read('YT_MUSIC_D.csv')); }
       catch (e) { return []; }
