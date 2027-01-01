@@ -5553,7 +5553,7 @@ const DashEstFitLayer = ({ fitMode: mode, fitT0: t0, fitT1: t1, fitChans: chans,
   );
 };
 
-// markMillions: whole-million values get a white label.
+// markMillions: whole-million values get a white label (same size) and a clearer, solid gridline.
 const dashAxes = (id, d, markMillions = false) => <Customized key="axes" component={<DashAxesLayer axId={id} axColors={d} markMillions={markMillions}/>}/>;
 const DashAxesLayer = ({ axId: id, axColors: d, markMillions, xAxisMap, yAxisMap }) => {
     const xs = Object.values(xAxisMap)[0]?.scale, ys = Object.values(yAxisMap)[0]?.scale;
@@ -5573,7 +5573,7 @@ const DashAxesLayer = ({ axId: id, axColors: d, markMillions, xAxisMap, yAxisMap
         <rect x={snap(x0)} y={snap(yt)} width={Math.round(x1 - x0)} height={Math.round(y1 - yt)} fill="none" stroke="#30364a"/>
         {dashValueTicks(id, lo, hi, y1 - yt).map(k => { const y = ys(k.v), major = markMillions && k.v !== 0 && Math.round(k.v) % 1e6 === 0; return (
           <g key={"y" + k.v}>
-            <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke="#2c3244" strokeDasharray="2 3"/>
+            <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke={major ? "#4d5870" : "#2c3244"} strokeDasharray={major ? undefined : "2 3"}/>
             <text x={x0 - 6} y={y + 3.5} textAnchor="end" fill={major ? "#ffffff" : d.DIM} style={DASH_TICK_FONT}>{k.label}</text>
           </g>); })}
         {ticks.map(k => {

@@ -402,14 +402,14 @@
   .dash-alt2-chan .dash-chan-subs { margin: 0; font-size: calc(14 * var(--u)); }
   /* Gains: three pills in the channel's color, the last audit under them. Fixed columns, so a pill never
      changes size or position with its number. */
-  .dash-alt2-pills { display: grid; grid-template-columns: repeat(3, calc(131 * var(--u))); justify-content: center; gap: calc(7 * var(--u)); color: #aab3c2; font-size: calc(17 * var(--u)); }
+  .dash-alt2-pills { display: grid; grid-template-columns: calc(122 * var(--u)) calc(122 * var(--u)) calc(131 * var(--u)); justify-content: center; gap: calc(8 * var(--u)); color: #aab3c2; font-size: calc(17 * var(--u)); }
   /* The number ends at --end and grows leftward, so its last digit and the "/ 1m" never shift when it
      gains or loses a digit. --end centers a typical number of that pill. */
-  .dash-alt2-pills > span { --end: 67; display: grid; grid-template-columns: calc(var(--end) * var(--u)) auto; justify-content: start; column-gap: 0.28em; padding-block: calc(3 * var(--u)); border-radius: calc(6 * var(--u)); background: color-mix(in srgb, var(--chan) 20%, transparent); }
+  .dash-alt2-pills > span { --end: 62; display: grid; grid-template-columns: calc(var(--end) * var(--u)) auto; justify-content: start; column-gap: 0.28em; padding-block: calc(3 * var(--u)); border-radius: calc(6 * var(--u)); background: color-mix(in srgb, var(--chan) 20%, transparent); }
   .dash-alt2-audit { color: #aab3c2; font-size: calc(15 * var(--u)); text-align: center; }
   .dash-alt2-audit .dash-audit { font-weight: 600; }
   .dash-alt2-audit .dash-audit small { position: static; margin-inline-start: 0.35em; font-size: 1em; }
-  .dash-alt2-pills > :nth-child(2) { --end: 77; }
+  .dash-alt2-pills > :nth-child(2) { --end: 73; }
   .dash-alt2-pills > :nth-child(3) { --end: 83; }
   .dash-alt2-pills b { justify-self: end; color: color-mix(in srgb, var(--chan) 78%, white); font-weight: 600; }
 
