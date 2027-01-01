@@ -423,7 +423,8 @@
      and, at one shared position, between the two columns. The rows share any spare height, so the
      space on both sides of a divider stays equal. Nothing in it is smaller than 15u. */
   .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(165deg, rgb(17 21 30 / 0.8), rgb(12 15 22 / 0.8)); }
-  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 522, 100cqb / 291); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
+  .dash-alt2-race > .dash-alt2-fit:has(.dash-excess) { --u: min(100cqi / 522, 100cqb / 291); }   /* one line more */
+  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 522, 100cqb / 270); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * { flex: 1 0 auto; box-sizing: border-box; display: grid; align-content: center; padding-block: calc(6 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * + * { border-block-start: 1px solid var(--rule); }
   .dash-alt2-race :is(.l, .dash-excess-diff) { color: var(--ui-text); }
@@ -436,7 +437,7 @@
   .dash-alt2-gap { font-size: calc(50 * var(--u)); font-weight: 800; line-height: 1; }
   .dash-alt2-gap-7 { font-size: calc(41 * var(--u)); }
   .dash-alt2-ahead { font-size: calc(25 * var(--u)); font-weight: 700; line-height: 1.1; }
-  .dash-alt2-stats b { font-size: calc(20 * var(--u)); line-height: 1.15; }
+  .dash-alt2-race .dash-alt2-takeovers { grid-auto-flow: column; justify-content: space-between; font-size: calc(17.5 * var(--u)); }
   /* The excess readout's four lines as two rows: its title and PewDiePie, Diff and T-Series. */
   .dash-alt2-race .dash-excess > :nth-child(3) { grid-area: 2 / 2; }
   .dash-alt2-race .dash-excess > :last-child { grid-area: 1 / 2; }
