@@ -429,7 +429,7 @@
   .dash-alt2-race > .dash-alt2-fit > * + * { border-block-start: 1px solid var(--rule); }
   .dash-alt2-race :is(.l, .dash-excess-diff) { color: var(--ui-text); }
   .dash-alt2-race .l { font-size: calc(17.5 * var(--u)); }
-  .dash-alt2-row .l { margin-block-end: calc(4 * var(--u)); font-size: calc(18.5 * var(--u)); font-weight: 700; }
+  .dash-alt2-row > :first-child > .l { margin-block-end: calc(4 * var(--u)); font-size: calc(18.5 * var(--u)); font-weight: 700; }
   .dash-alt2-when { display: flex; justify-content: space-between; margin-block-start: calc(5 * var(--u)); }
   .dash-alt2-date { font-size: calc(17 * var(--u)); font-weight: 500; line-height: 1.2; }
   /* As large as the longest title ("PewDiePie vs T-Series - Aleksander Effect") allows on one line. */
