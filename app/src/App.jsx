@@ -8840,17 +8840,18 @@ export default function SocialBladeLive() {
     return count;
   }, [clockTime, gapCrossings]);
 
-  // Legit takeover count: only TS leads that lasted >= 10 seconds count.
-  const tsTakeoverCountLegit = useMemo(() => {
-    if (clockTime == null || gapCrossings.length === 0) return 0;
-    let count = 0;
+  // Legit takeovers: only TS leads that lasted >= 10 seconds count. Their number, and when the latest
+  // one began (null if none).
+  const [tsTakeoverCountLegit, tsLastTakeoverMs] = useMemo(() => {
+    let count = 0, last = null;
+    if (clockTime == null) return [count, last];
     for (let i = 0; i < gapCrossings.length; i += 2) {
       const start = gapCrossings[i];
       if (start > clockTime) break;
       const end = gapCrossings[i + 1] != null ? Math.min(gapCrossings[i + 1], clockTime) : clockTime;
-      if (end - start >= 10000) count++;
+      if (end - start >= 10000) { count++; last = start; }
     }
-    return count;
+    return [count, last];
   }, [clockTime, gapCrossings]);
 
   // Pass stats (SocialBlade, above the Lowest text); empty until T-Series has passed.
@@ -10101,8 +10102,8 @@ export default function SocialBladeLive() {
                     <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b>
                   </div>
                   <div>
-                    <div className="l">Total Time T-Series Ahead</div>
-                    <b style={{color:eDC.TS}}>{tsAheadSecs}</b>
+                    <div className="l">Last T-Series Takeover</div>
+                    <b style={{color:eDC.TS}}>{tsLastTakeoverMs != null ? _fmtAlt2Clock(tsLastTakeoverMs, TIMEZONES[0]) : "None yet"}</b>
                   </div>
                 </div>
               )}
