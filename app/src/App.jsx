@@ -10070,7 +10070,10 @@ export default function SocialBladeLive() {
           {dashAltV2Channel(chanB, !leadingIsA, subsLabel, showRates, inClock)}
           <div className="dash-alt2-box dash-alt2-race">
             <div className="dash-alt2-fit">
-              {etClock && <div className="dash-alt2-date">{etClock}</div>}
+              <div className="dash-alt2-date">
+                <div className="dash-alt2-title">THE RACE — {chanA.name} vs {chanB.name}</div>
+                {etClock}
+              </div>
               <div className="dash-alt2-row">
                 <div>
                   <div className="l">Sub Gap</div>
