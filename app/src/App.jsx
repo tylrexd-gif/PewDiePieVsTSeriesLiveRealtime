@@ -6385,7 +6385,7 @@ const DashTooltip =({active,payload,label,fmtMode,dc,flare,flareDark,audits,audi
 };
 
 // LAYOUT: Dashboard PDP/TS milestone - see LAYOUTS.md
-const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flareDark,duration=0,seekToken=0,defaultLayout=false,compactEta=false}) => {
+const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flareDark,duration=0,seekToken=0,defaultLayout=false,barsOnly=false}) => {
   const pdpDisp = pdpSubs ?? null;
   const tsDisp  = tsSubs  ?? null;
   const d = dc || DC;
@@ -6407,8 +6407,8 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
   const pad       = flare ? "4px 0 5px"   : `${u(6)} 0 ${u(9)}`;
   const headerFs  = flare ? 8             : u(13);
   const headerMb  = flare ? 3             : u(5);
-  const barH      = flare ? "12px"        : u(23);
-  const barFs     = flare ? 9             : u(15);
+  const barH      = flare ? "12px"        : u(barsOnly ? 31 : 23);
+  const barFs     = flare ? 9             : u(barsOnly ? 18 : 15);
   const barSide   = flare ? 6             : u(11);
   const etaPad    = flare ? "3px 6px 0"   : `${u(5)} ${u(11)} 0`;
   const etaFs     = flare ? 8             : u(13);
@@ -6430,7 +6430,7 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
     const hr=d.getUTCHours();
     return mon+" "+(hr%12||12)+(hr<12?"am":"pm")+" "+_dispTzLabel(ts);
   };
-  const renderBar=(label,val,color,gradStart,roundTop)=>{
+  const renderBar=(label,val,color,gradStart,roundTop,eta=null)=>{
     const next=val!=null?nextMs(val):null;
     const prev=val!=null?prevMs(val):null;
     const pct=val!=null&&next!==prev?((val-prev)/(next-prev))*100:0;
@@ -6442,7 +6442,8 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
           {label} -> {next!=null?(next/1e6).toFixed(0)+"M":"\u2014"}
         </div>
         <div style={{position:"absolute",top:0,right:barSide,height:"100%",display:"flex",alignItems:"center",fontSize:barFs,fontWeight:600,color:barLabelColor,textShadow:barLabelShadow,fontVariantNumeric:"tabular-nums"}}>
-          {(Math.floor(pct * 10) / 10).toFixed(1)}%
+          {eta && <span style={{fontWeight:500}}>by {fmtEta(eta)}</span>}
+          <span style={barsOnly?{minWidth:"3.9em",textAlign:"right"}:undefined}>{(Math.floor(pct * 10) / 10).toFixed(1)}%</span>
         </div>
       </div>
     );
@@ -6483,14 +6484,22 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
     );
   }
 
+  // Alt V2: just the two bars, larger, with each finish date inside its bar.
+  if (barsOnly) return (
+    <div style={{whiteSpace:"nowrap"}}>
+      {renderBar("PDP",pdpDisp,d.PDP,pdpGradStart,true,pdpEta)}
+      {renderBar("T-S",tsDisp,d.TS,tsGradStart,false,tsEta)}
+    </div>
+  );
+
   return (
     <div style={{padding:pad,flexShrink:0,whiteSpace:"nowrap"}}>
       <div style={{fontSize:headerFs,color:d.TEXT,textAlign:"center",marginBottom:headerMb}}>Progress to Next Milestone</div>
       {renderBar("PDP",pdpDisp,d.PDP,pdpGradStart,true)}
       {renderBar("T-S",tsDisp,d.TS,tsGradStart,false)}
       <div style={{display:"flex",justifyContent:"space-between",gap:u(10),padding:etaPad,fontSize:etaFs,fontVariantNumeric:"tabular-nums"}}>
-        <span style={{color:d.PDP}}>{compactEta ? "PDP \u2192 " : "PewDiePie to "}{pdpNext!=null?(pdpNext/1e6).toFixed(0)+"M":"\u2014"}{compactEta ? ": " : " by: "}<span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(pdpEta)}</span></span>
-        <span style={{color:d.TS}}>{compactEta ? "T-S \u2192 " : "T-Series to "}{tsNext!=null?(tsNext/1e6).toFixed(0)+"M":"\u2014"}{compactEta ? ": " : " by: "}<span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(tsEta)}</span></span>
+        <span style={{color:d.PDP}}>PewDiePie to {pdpNext!=null?(pdpNext/1e6).toFixed(0)+"M":"\u2014"} by: <span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(pdpEta)}</span></span>
+        <span style={{color:d.TS}}>T-Series to {tsNext!=null?(tsNext/1e6).toFixed(0)+"M":"\u2014"} by: <span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(tsEta)}</span></span>
       </div>
     </div>
   );
@@ -10057,14 +10066,11 @@ export default function SocialBladeLive() {
           {dashAltV2Channel(chanB, !leadingIsA, subsLabel, showRates, inClock)}
           <div className="dash-alt2-box dash-alt2-race">
             <div className="dash-alt2-fit">
-              <div className="dash-alt2-row dash-alt2-date">
-                <b>{etClock}</b>
-                <span><span className="l">Speed</span> {simSpeedLabel}</span>
-              </div>
+              {etClock && <div className="dash-alt2-date">{etClock}</div>}
               <div className="dash-alt2-row">
                 <div>
                   <div className="l">Sub Gap</div>
-                  <div className="dash-alt2-gap" style={{color:dashGapColor(gap, leadingIsA)}}>{dashRenderSubGap(gap)}</div>
+                  <div className={"dash-alt2-gap" + (Math.abs(gap) >= 1e6 ? " dash-alt2-gap-7" : "")} style={{color:dashGapColor(gap, leadingIsA)}}>{dashRenderSubGap(gap)}</div>
                 </div>
                 <div>
                   <div className="l">{aheadLabel}</div>
@@ -10075,16 +10081,16 @@ export default function SocialBladeLive() {
               {exPanelOn ? renderExcessReadout() : (
                 <div className="dash-alt2-row dash-alt2-stats">
                   <div>
-                    <span className="l">Number of Takeovers</span>{" "}
+                    <div className="l">Number of Takeovers</div>
                     <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b> <span className="l">({tsTakeoverCount})</span>
                   </div>
                   <div>
-                    <span className="l">Total Time T-Series Ahead</span>{" "}
+                    <div className="l">Total Time T-Series Ahead</div>
                     <b style={{color:eDC.TS}}>{tsAheadSecs}</b>
                   </div>
                 </div>
               )}
-              <div className="dash-alt2-mile">{milestoneEl}</div>
+              {milestoneEl}
             </div>
           </div>
         </div>
@@ -11044,7 +11050,7 @@ export default function SocialBladeLive() {
       {/* LAYOUT: Dashboard entry point - see LAYOUTS.md */}
       {view === "dashboard" && (() => {
         const barH = barHidden ? 0 : ctrlBarH;
-        const normalMilestoneEl = <DashMilestone pdpSubs={mileDisplayPt} tsSubs={mileDisplayTt} pdpDaily={predRatePdp} tsDaily={predRateTs} curTime={curTime} dc={eDC} duration={isRTMode?dur:0} seekToken={seekToken} defaultLayout={false} compactEta={dashLayout === 3}/>;
+        const normalMilestoneEl = <DashMilestone pdpSubs={mileDisplayPt} tsSubs={mileDisplayTt} pdpDaily={predRatePdp} tsDaily={predRateTs} curTime={curTime} dc={eDC} duration={isRTMode?dur:0} seekToken={seekToken} defaultLayout={false} barsOnly={dashLayout === 3}/>;
         const dashMilestoneEl = normalMilestoneEl;
         if (dashShowCharts) {
           // Charts Show Excess: live end-dot values from the excess series at curTime.

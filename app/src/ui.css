@@ -378,10 +378,11 @@
   .dash-layout-alt2 {
     --ui-bg: #0a0e16; --ui-surface: #101621; --ui-border: #232b3a;
     flex-direction: column; gap: 10px; padding: 10px;
+    background: radial-gradient(70% 90% at 0% 0%, #13254a, transparent), radial-gradient(70% 90% at 100% 0%, #33151f, transparent), var(--ui-bg);
   }
-  .dash-alt2-top { flex: 0 0 37%; min-block-size: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .dash-alt2-top { flex: 0 0 39%; min-block-size: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .dash-alt2-box { container-type: size; min-inline-size: 0; overflow: hidden; box-sizing: border-box; background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: 10px; }
-  .dash-alt2-chan { background: linear-gradient(160deg, color-mix(in srgb, var(--chan) 20%, var(--ui-surface)), color-mix(in srgb, var(--chan) 9%, var(--ui-surface))); border: 2px solid var(--chan); box-shadow: 0 0 10px color-mix(in srgb, var(--chan) 45%, transparent); }
+  .dash-alt2-chan { background: linear-gradient(150deg, color-mix(in srgb, var(--chan) 32%, var(--ui-surface)), color-mix(in srgb, var(--chan) 8%, var(--ui-surface)) 85%); border: 2px solid var(--chan); box-shadow: 0 0 10px color-mix(in srgb, var(--chan) 45%, transparent); }
   .dash-alt2-fit {
     --u: min(100cqi / 440, 100cqb / 256);
     box-sizing: border-box; block-size: 100%;
@@ -402,31 +403,28 @@
 
   .dash-alt2-clock { color: var(--ui-dim); font-size: calc(16 * var(--u)); line-height: 1.15; }
 
-  /* Race box: rows run edge to edge (left item, right item), with the spare height shared evenly
-     between them. Its reference box has the real box's proportions, so the text fills it both ways. */
-  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 490, 100cqb / 246); }
-  .dash-alt2-race .l { font-size: calc(14 * var(--u)); }
-  .dash-alt2-row { display: flex; justify-content: space-between; align-items: center; }
-  .dash-alt2-row > :last-child { text-align: end; }
-  .dash-alt2-date { align-items: baseline; }
-  .dash-alt2-date > b { font-size: calc(20 * var(--u)); line-height: 1.1; }
-  .dash-alt2-gap { font-size: calc(48 * var(--u)); font-weight: 800; line-height: 1; }
-  /* Small enough for "118 (348)" beside "137d 1h 2m 4s". */
-  .dash-alt2-stats, .dash-alt2-stats .l { font-size: calc(13 * var(--u)); }
-  .dash-alt2-ahead { font-size: calc(24 * var(--u)); font-weight: 700; line-height: 1.15; }
-  .dash-alt2-ahead + b { font-size: calc(17 * var(--u)); }
-  /* Drop the milestone block's own outer padding: the rows' spacing covers it. */
-  .dash-alt2-mile { margin-block: calc(-6 * var(--u)) calc(-9 * var(--u)); }
-  /* The excess readout's four lines as two rows. One row more than the takeover stats it replaces. */
-  .dash-alt2-race > .dash-alt2-fit:has(.dash-excess) { --u: min(100cqi / 490, 100cqb / 262); }
-  .dash-alt2-race .dash-excess { display: grid; grid-template-columns: auto auto; justify-content: space-between; }
-  .dash-alt2-race .dash-excess > :nth-child(even) { grid-column: 1; }
-  .dash-alt2-race .dash-excess > :nth-child(3) { grid-area: 2 / 2; text-align: end; }
-  .dash-alt2-race .dash-excess > :last-child { grid-area: 1 / 2; text-align: end; }
+  /* Race box: date, gap | lead, takeovers | time ahead, milestone bars. Dividers run between the rows
+     and, at one shared position, between the two columns. The rows share any spare height, so the
+     space on both sides of a divider stays equal. Nothing in it is smaller than 15u. */
+  .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(115deg, #16284a, var(--ui-surface) 48%, #321a25); }
+  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 470, 100cqb / 270); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
+  .dash-alt2-race > .dash-alt2-fit > * { flex: 1 0 auto; box-sizing: border-box; display: grid; align-content: center; padding-block: calc(7 * var(--u)); }
+  .dash-alt2-race > .dash-alt2-fit > * + * { border-block-start: 1px solid var(--rule); }
+  .dash-alt2-race .l { font-size: calc(15 * var(--u)); }
+  .dash-alt2-date { text-align: center; font-size: calc(25 * var(--u)); font-weight: 700; line-height: 1.1; }
+  .dash-alt2-race :is(.dash-alt2-row, .dash-excess) { grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr); }
+  .dash-alt2-row > :last-child, .dash-alt2-race .dash-excess > :is(:nth-child(3), :last-child) { padding-inline-start: calc(14 * var(--u)); border-inline-start: 1px solid var(--rule); }
+  .dash-alt2-gap { font-size: calc(50 * var(--u)); font-weight: 800; line-height: 1; }
+  .dash-alt2-gap-7 { font-size: calc(41 * var(--u)); }
+  .dash-alt2-ahead { font-size: calc(25 * var(--u)); font-weight: 700; line-height: 1.1; }
+  .dash-alt2-stats b { font-size: calc(20 * var(--u)); line-height: 1.15; }
+  /* The excess readout's four lines as two rows: its title and PewDiePie, Diff and T-Series. */
+  .dash-alt2-race .dash-excess > :nth-child(3) { grid-area: 2 / 2; }
+  .dash-alt2-race .dash-excess > :last-child { grid-area: 1 / 2; }
 
   .dash-alt2-grid { flex: 1; min-block-size: 0; display: grid; gap: 10px; grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1.45fr) repeat(3, minmax(0, 1fr)); }
   .dash-alt2-grid > :first-child { grid-row: span 2; }
-  .dash-layout-alt2 .dash-card { border-radius: 10px; }
+  .dash-layout-alt2 .dash-card { border-radius: 10px; background: linear-gradient(165deg, #1a2436, #111825 45%, #0c111b); }
 
   /* Default/Default+: channels | clocks, then Sub Gap | milestone | ahead. Cards spread their content over
      their height (space-evenly), so spare height never collects in one place. */
