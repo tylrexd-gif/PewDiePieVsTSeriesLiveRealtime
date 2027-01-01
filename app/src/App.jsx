@@ -40,10 +40,10 @@ const SCENARIO_INFO = {
   '':          { slug: 'aleksander', name: 'Aleksander Effect' },
   v45:         { slug: 'aleksander', name: 'Aleksander Effect' },
   SuperbowlV2: { slug: 'superbowl',  name: 'Superbowl', title: 'Super Bowl Ad',
-    // Dynamic-mode slowdowns: [from, to, factor on the gap ladder's rate].
+    // Dynamic-mode slowdowns: [from, to, factor on the gap ladder's rate]; the strongest one wins.
     slow: [
+      [Date.UTC(2019, 1, 4, 2, 0), Date.UTC(2019, 1, 4, 3, 0), 0.1],      // Feb 3 21:00 - 22:00 EST
       [Date.UTC(2019, 1, 4, 2, 17), Date.UTC(2019, 1, 4, 2, 27), 0.01],   // Feb 3 21:17 - 21:27 EST
-      [Date.UTC(2019, 1, 4, 2, 27), Date.UTC(2019, 1, 4, 3, 0), 0.1],     // Feb 3 21:27 - 22:00 EST
     ] },
 };
 const _scenSlug = (d) => SCENARIO_INFO[d.id]?.slug ?? d.id.toLowerCase();
@@ -8425,7 +8425,8 @@ export default function SocialBladeLive() {
   // Sim-seconds per real second in every mode, for the Default dashboard's Playback Speed.
   // Like every speed readout, it leaves hiddenMult out.
   const simSpeed = effectiveSpeed ?? shownMult * modeBaseSec;
-  const simSpeedLabel = simSpeed.toLocaleString("en-US", { maximumFractionDigits: simSpeed < 10 ? 3 : simSpeed < 100 ? 1 : 0 }) + "s/s";
+  const simSpeedDigits = { maximumFractionDigits: simSpeed < 10 ? 3 : simSpeed < 100 ? 1 : 0 };
+  const simSpeedLabel = simSpeed.toLocaleString("en-US", simSpeedDigits) + "s/s";
   const dur = rtRollAnimDuration(rtInterval, effectiveMult);
   _odoIntervalSec = rtInterval;
 
@@ -10090,7 +10091,7 @@ export default function SocialBladeLive() {
             <div className="dash-alt2-fit">
               <div className="dash-alt2-date">
                 <div className="dash-alt2-title">{_raceTitle()}</div>
-                {etClock}
+                <div className="dash-alt2-when"><span>{etClock}</span><span>Speed: {simSpeed.toLocaleString("en-US", { ...simSpeedDigits, useGrouping: false })} s/s</span></div>
               </div>
               <div className="dash-alt2-row">
                 <div>
