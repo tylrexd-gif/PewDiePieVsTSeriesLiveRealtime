@@ -39,7 +39,9 @@ const { H } = window.__DATA;
 const SCENARIO_INFO = {
   '':          { slug: 'aleksander', name: 'Aleksander Effect' },
   v45:         { slug: 'aleksander', name: 'Aleksander Effect' },
-  SuperbowlV2: { slug: 'superbowl',  name: 'Superbowl', title: 'Super Bowl Ad' },
+  SuperbowlV2: { slug: 'superbowl',  name: 'Superbowl', title: 'Super Bowl Ad',
+    // Dynamic-mode slowdowns: [from, to, factor on the gap ladder's rate].
+    slow: [[Date.UTC(2019, 1, 4, 2, 17), Date.UTC(2019, 1, 4, 3, 0), 0.1]] },   // Feb 3 21:17 - 22:00 EST
 };
 const _scenSlug = (d) => SCENARIO_INFO[d.id]?.slug ?? d.id.toLowerCase();
 const _scenName = (d) => SCENARIO_INFO[d.id]?.name ?? d.id;
@@ -2890,6 +2892,9 @@ const getDynSlowFactor = (pt, tt, t) => {
     const d98 = Math.abs(pt - 98_000_000);
     if (d98 < 1000) f = Math.min(f, 1 / 4);
     else if (d98 < 2000) f = Math.min(f, 0.5);
+  }
+  if (ALT_SCEN) for (const [from, to, factor] of SCENARIO_INFO[ALT_DS.id]?.slow ?? []) {
+    if (t >= from && t < to) f = Math.min(f, factor);
   }
   if (tt != null && Math.abs(tt - 100_000_000) < 2000) f = Math.min(f, 0.5);
   const p100 = get100mExactMs(0);
