@@ -5572,8 +5572,8 @@ const DashAxesLayer = ({ axId: id, axColors: d, markMillions, xAxisMap, yAxisMap
     const snap = v => Math.round(v) + 0.5;
     return (
       <g style={{ pointerEvents: "none" }}>
-        {/* Plot-area outline: shows exactly where the data box starts and ends. */}
-        <rect x={snap(x0)} y={snap(yt)} width={Math.round(x1 - x0)} height={Math.round(y1 - yt)} fill="none" stroke="#30364a"/>
+        {/* Plot-area outline: shows exactly where the data box starts and ends. Hidden in Alt V2 (ui.css). */}
+        <rect className="dash-plot-box" x={snap(x0)} y={snap(yt)} width={Math.round(x1 - x0)} height={Math.round(y1 - yt)} fill="none" stroke="#30364a"/>
         {dashValueTicks(id, lo, hi, y1 - yt).map(k => { const y = ys(k.v), major = markMillions && k.v !== 0 && Math.round(k.v) % 1e6 === 0; return (
           <g key={"y" + k.v}>
             <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke={major ? "#4d5870" : "#2c3244"} strokeDasharray={major ? undefined : "2 3"}/>
