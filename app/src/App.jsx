@@ -2025,7 +2025,8 @@ const fmt = (n, mode = "auto") => {
   const v = clean(n);
   if (v == null) return "\u2014";
   switch (mode) {
-    case "subs": return (v / 1e6).toFixed(2) + "M";
+    // Abbreviated counts are always cut off, never rounded up: 84,955,312 is 84.95M.
+    case "subs": return (Math.trunc(v / 10000) / 100).toFixed(2) + "M";
     case "full": { const r = Math.round(v); return (r >= 0 ? "+" : "") + r.toLocaleString(); }
     case "signed": { const r = Math.round(v); return (r >= 0 ? "+" : "") + fmtAuto(r); }
     default: return fmtAuto(v);
