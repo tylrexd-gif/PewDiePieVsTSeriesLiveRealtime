@@ -10091,7 +10091,7 @@ export default function SocialBladeLive() {
             <div className="dash-alt2-fit">
               <div className="dash-alt2-date">
                 <div className="dash-alt2-title">{_raceTitle()}</div>
-                <div className="dash-alt2-when"><span>{etClock}</span><span>Speed: {simSpeed.toLocaleString("en-US", { ...simSpeedDigits, useGrouping: false })} s/s</span></div>
+                <div className="dash-alt2-when"><span>{etClock}</span><span><span className="dash-alt2-dim">Speed:</span> {simSpeed.toLocaleString("en-US", { ...simSpeedDigits, useGrouping: false })} s/s</span></div>
               </div>
               <div className="dash-alt2-row">
                 <div>
