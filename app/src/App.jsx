@@ -10061,6 +10061,7 @@ export default function SocialBladeLive() {
 
     return (
       <div className="ui dash dash-layout-alt2" style={{height:`calc(100vh - ${barH}px)`}}>
+        <div className="dash-alt2-bg"><FlareBackground dark/></div>
         <div className="dash-alt2-top">
           {dashAltV2Channel(chanA, leadingIsA, subsLabel, showRates, ukClock)}
           {dashAltV2Channel(chanB, !leadingIsA, subsLabel, showRates, inClock)}
