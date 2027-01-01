@@ -562,6 +562,7 @@
   /* The head reaches down over the chart's own 4px top margin to the plot's top line, so the title
      has equal space above and below. Same total height as the base 28px + 4px. */
   :is(.dash-layout-default, .dash-layout-alt2) .dash-card-head { min-block-size: 36px; margin-block-end: -4px; }
+  .dash-layout-alt2 .dash-card-head { min-block-size: 46px; padding-inline: 17px 11px; }
   .dash-card-tools { display: inline-flex; align-items: center; flex: none; gap: 1px; }
   .dash-card-sep { inline-size: 1px; block-size: 12px; margin: 0 3px; background: var(--ui-border-strong); }
   .dash-card-body { flex: 1; min-block-size: 0; }
