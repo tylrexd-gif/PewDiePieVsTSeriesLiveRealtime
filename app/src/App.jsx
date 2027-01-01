@@ -10008,7 +10008,7 @@ export default function SocialBladeLive() {
         <div className="l">Excess Subs vs Reality</div>
         <div><span style={{color:eDC.PDP}}>PewDiePie: </span><b>{val(pdpEx)}</b></div>
         <div><span style={{color:eDC.TS}}>T-Series: </span><b>{val(tsEx)}</b></div>
-        <div><span style={{color:eDC.DIM}}>Diff: </span>{both
+        <div><span className="dash-excess-diff">Diff: </span>{both
           ? <><b style={{color:"rgba(160,200,255,1)"}}>{pct(pdpEx)}</b> <b style={{color:"rgba(255,160,160,1)"}}>{pct(tsEx)}</b></>
           : <b style={{color:eDC.DIM}}>--</b>}</div>
       </div>
