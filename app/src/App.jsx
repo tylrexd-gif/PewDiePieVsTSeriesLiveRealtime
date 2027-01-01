@@ -10092,7 +10092,7 @@ export default function SocialBladeLive() {
                 <div>
                   <div className="l">{aheadLabel}</div>
                   <div className="dash-alt2-ahead" style={{color:leadingIsA?chanA.color:chanB.color}}>{aheadName}</div>
-                  <b>{leadDuration}</b>
+                  <div className="dash-alt2-lead">{leadDuration}</div>
                 </div>
               </div>
               {exPanelOn ? renderExcessReadout() : (
