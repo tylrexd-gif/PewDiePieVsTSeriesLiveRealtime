@@ -10055,7 +10055,8 @@ export default function SocialBladeLive() {
     const tzMs = tzDisplayMs || curPoint?.t || curTime;
     const showTz = !flareHides("timezones") && tzMs;
     // Race box: Eastern. Channel cards: each channel's own zone (PewDiePie UK, T-Series India).
-    const [etClock, ukClock, inClock] = TIMEZONES.map((z, i) => showTz ? _fmtAlt2Clock(tzMs, z, i === 0) : null);
+    const [etClock, ukClock, inClock] = TIMEZONES.map((z, i) => !showTz ? null : i === 0 ? _fmtAlt2Clock(tzMs, z, true)
+      : <>{_fmtAlt2Clock(tzMs, z)} <span className="dash-flag">{z.flag}</span></>);
 
     const psOn = dashPerSecond && chartCfg.gainData[7] != null;
     const medWinChips = (
