@@ -41,7 +41,10 @@ const SCENARIO_INFO = {
   v45:         { slug: 'aleksander', name: 'Aleksander Effect' },
   SuperbowlV2: { slug: 'superbowl',  name: 'Superbowl', title: 'Super Bowl Ad',
     // Dynamic-mode slowdowns: [from, to, factor on the gap ladder's rate].
-    slow: [[Date.UTC(2019, 1, 4, 2, 17), Date.UTC(2019, 1, 4, 3, 0), 0.1]] },   // Feb 3 21:17 - 22:00 EST
+    slow: [
+      [Date.UTC(2019, 1, 4, 2, 17), Date.UTC(2019, 1, 4, 2, 27), 0.01],   // Feb 3 21:17 - 21:27 EST
+      [Date.UTC(2019, 1, 4, 2, 27), Date.UTC(2019, 1, 4, 3, 0), 0.1],     // Feb 3 21:27 - 22:00 EST
+    ] },
 };
 const _scenSlug = (d) => SCENARIO_INFO[d.id]?.slug ?? d.id.toLowerCase();
 const _scenName = (d) => SCENARIO_INFO[d.id]?.name ?? d.id;
