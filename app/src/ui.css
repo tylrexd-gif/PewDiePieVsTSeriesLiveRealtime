@@ -382,12 +382,12 @@
   }
   /* Flare's dark triangle pattern, darkened toward black. Its own layer, so the charts redrawing over
      it every frame don't repaint it. The boxes above are see-through enough to show it. */
-  .dash-alt2-bg { position: absolute; inset: 0; z-index: -1; opacity: 0.75; will-change: transform; pointer-events: none; }
+  .dash-alt2-bg { position: absolute; inset: 0; z-index: -1; opacity: 0.38; will-change: transform; pointer-events: none; }
   .dash-alt2-top { flex: 0 0 39%; min-block-size: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .dash-alt2-box { container-type: size; min-inline-size: 0; overflow: hidden; box-sizing: border-box; background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: 10px; }
-  .dash-alt2-chan { background: linear-gradient(160deg, color-mix(in srgb, var(--chan) 12%, rgb(16 22 33 / 0.7)), color-mix(in srgb, var(--chan) 7%, rgb(16 22 33 / 0.7))); border: 2px solid var(--chan); box-shadow: 0 0 10px color-mix(in srgb, var(--chan) 45%, transparent); }
+  .dash-alt2-chan { background: linear-gradient(160deg, color-mix(in srgb, var(--chan) 14%, rgb(16 22 33 / 0.85)), color-mix(in srgb, var(--chan) 8%, rgb(16 22 33 / 0.85))); border: 2px solid var(--chan); box-shadow: 0 0 10px color-mix(in srgb, var(--chan) 45%, transparent); }
   .dash-alt2-fit {
-    --u: min(100cqi / 440, 100cqb / 256);
+    --u: min(100cqi / 440, 100cqb / 246);
     box-sizing: border-box; block-size: 100%;
     display: flex; flex-direction: column; justify-content: space-between;
     padding: calc(12 * var(--u)) calc(16 * var(--u));
@@ -397,21 +397,24 @@
   .dash-alt2-chan .dash-chan-head { margin: 0; gap: calc(14 * var(--u)); }
   .dash-alt2-chan .dash-chan-name { font-size: calc(33 * var(--u)); }
   .dash-alt2-chan .dash-count { font-size: calc(64 * var(--u)); }
+  /* 9 digits (100M+): about as wide as 8 digits at full size. */
+  .dash-alt2-chan .dash-count-9 { font-size: calc(57 * var(--u)); }
   .dash-alt2-chan .dash-chan-subs { margin: 0; font-size: calc(14 * var(--u)); }
-  /* Growth: three small boxes, as wide as their numbers, grouped in the middle. */
-  .dash-alt2-rates { display: flex; justify-content: center; gap: calc(10 * var(--u)); text-align: center; }
-  .dash-alt2-rates > div { min-inline-size: calc(84 * var(--u)); box-sizing: border-box; padding: calc(4 * var(--u)) calc(12 * var(--u)); background: rgb(0 0 0 / 0.25); border: 1px solid rgb(255 255 255 / 0.13); border-radius: calc(7 * var(--u)); line-height: 1.1; }
-  .dash-alt2-rates b { font-size: calc(20 * var(--u)); line-height: 1.1; }
-  .dash-alt2-audit { text-align: center; }
+  /* Gains: three pills in the channel's color, the last audit under them. Fixed columns, so a pill never
+     changes size or position with its number. */
+  .dash-alt2-pills { display: grid; grid-template-columns: repeat(3, calc(122 * var(--u))); justify-content: center; gap: calc(8 * var(--u)); color: #aab3c2; font-size: calc(17 * var(--u)); text-align: center; }
+  .dash-alt2-pills > span { padding-block: calc(3 * var(--u)); border-radius: calc(6 * var(--u)); background: color-mix(in srgb, var(--chan) 20%, transparent); }
+  .dash-alt2-audit { color: #aab3c2; font-size: calc(15 * var(--u)); text-align: center; }
   .dash-alt2-audit .dash-audit { font-weight: 600; }
   .dash-alt2-audit .dash-audit small { position: static; margin-inline-start: 0.35em; font-size: 1em; }
+  .dash-alt2-pills b { color: color-mix(in srgb, var(--chan) 78%, white); font-weight: 600; }
 
   .dash-alt2-clock { color: var(--ui-dim); font-size: calc(16 * var(--u)); line-height: 1.15; }
 
   /* Race box: date, gap | lead, takeovers | time ahead, milestone bars. Dividers run between the rows
      and, at one shared position, between the two columns. The rows share any spare height, so the
      space on both sides of a divider stays equal. Nothing in it is smaller than 15u. */
-  .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(165deg, rgb(17 21 30 / 0.55), rgb(10 13 19 / 0.55)); }
+  .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(165deg, rgb(17 21 30 / 0.8), rgb(12 15 22 / 0.8)); }
   .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 470, 100cqb / 270); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * { flex: 1 0 auto; box-sizing: border-box; display: grid; align-content: center; padding-block: calc(7 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * + * { border-block-start: 1px solid var(--rule); }
@@ -429,7 +432,7 @@
 
   .dash-alt2-grid { flex: 1; min-block-size: 0; display: grid; gap: 10px; grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1.45fr) repeat(3, minmax(0, 1fr)); }
   .dash-alt2-grid > :first-child { grid-row: span 2; }
-  .dash-layout-alt2 .dash-card { border-radius: 10px; background: linear-gradient(165deg, rgb(17 21 30 / 0.5), rgb(10 13 19 / 0.5)); }
+  .dash-layout-alt2 .dash-card { border-radius: 10px; background: linear-gradient(165deg, rgb(17 21 30 / 0.8), rgb(12 15 22 / 0.8)); }
 
   /* Default/Default+: channels | clocks, then Sub Gap | milestone | ahead. Cards spread their content over
      their height (space-evenly), so spare height never collects in one place. */

@@ -10019,22 +10019,23 @@ export default function SocialBladeLive() {
     const t = [d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()].map(v => String(v).padStart(2, "0")).join(":");
     return `${date} ${t} ${label}`;
   };
+  // "+176", "+11.9K", "-1.3M": signed, at most one decimal (cut off, not rounded, like the charts).
+  const _fmtAlt2Gain = (v) => {
+    if (v == null) return "--";
+    const a = Math.abs(Math.round(v)), cut = (unit) => (Math.trunc(a / (unit / 10)) / 10).toFixed(1);
+    return (v < 0 ? "-" : "+") + (a >= 1e6 ? cut(1e6) + "M" : a >= 1e3 ? cut(1e3) + "K" : a);
+  };
   const dashAltV2Channel = (chan, leading, subsLabel, showRates, clock) => (
     <div className="dash-alt2-box dash-alt2-chan" style={{"--chan":chan.color}}>
       <div className="dash-alt2-fit">
         {dashChanHead(chan, leading, null, true, clock && <div className="dash-alt2-clock">{clock}</div>)}
-        <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
+        <div className={"sub-count dash-count" + (Math.round(chan.display) >= 1e8 ? " dash-count-9" : "")}>{dashRenderCounter(chan.display)}</div>
         <div className="dash-chan-subs">{subsLabel}{chan.estTag && <span className="dash-est-tag">{chan.estTag}</span>}</div>
         {showRates && <>
-          <div className="dash-alt2-rates">
-            {[0,1,2].map(i=>(
-              <div key={i}>
-                <b style={{color:chan.rates[i]!=null?(chan.rates[i]>=0?"#4ade80":"#f87171"):eDC.DIM}}>{_dashRate(chan.rates[i])}</b>
-                <div className="l">{chan.rateLabels[i]}</div>
-              </div>
-            ))}
+          <div className="dash-alt2-pills">
+            {["1m","1h","1d"].map((label,i)=><span key={label}><b>{_fmtAlt2Gain(chan.rates[i])}</b> / {label}</span>)}
           </div>
-          <div className="dash-alt2-audit"><span className="l">Audit:</span> {dashAuditValue(chan.lastAudit)}</div>
+          <div className="dash-alt2-audit">Audit: {dashAuditValue(chan.lastAudit)}</div>
         </>}
       </div>
     </div>
