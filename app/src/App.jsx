@@ -10092,7 +10092,7 @@ export default function SocialBladeLive() {
                 <div className="dash-alt2-row dash-alt2-stats">
                   <div>
                     <div className="l">Number of Takeovers</div>
-                    <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b> <span className="l">({tsTakeoverCount})</span>
+                    <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b>
                   </div>
                   <div>
                     <div className="l">Total Time T-Series Ahead</div>
