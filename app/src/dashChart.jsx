@@ -116,7 +116,9 @@ export const LineChart = ({ width, height, data, margin, children }) => {
     }
     if (e.type === Line) return (
       <React.Fragment key={key}>
-        <path d={monotonePath(data, p.dataKey, xs, ys)} fill="none" stroke={p.stroke} strokeWidth={p.strokeWidth} style={p.style} clipPath={clip}/>
+        {/* Round joins: the default pointed ones grow and get cut off from frame to frame at near-vertical
+            steps (audits), which shimmers while the chart moves. */}
+        <path d={monotonePath(data, p.dataKey, xs, ys)} fill="none" stroke={p.stroke} strokeWidth={p.strokeWidth} strokeLinejoin="round" style={p.style} clipPath={clip}/>
         {hit && hit[p.dataKey] != null && <circle cx={xs(hit.t)} cy={ys(hit[p.dataKey])} r={4} fill={p.stroke} stroke="#fff" strokeWidth={2}/>}
       </React.Fragment>
     );
