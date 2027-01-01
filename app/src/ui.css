@@ -417,16 +417,16 @@
 
   /* Race box: date, gap | lead, takeovers | time ahead, milestone bars. Dividers run between the rows
      and, at one shared position, between the two columns. The rows share any spare height, so the
-     space on both sides of a divider stays equal. Nothing in it is smaller than 15u. */
+     space on both sides of a divider stays equal. Nothing in it is smaller than 17u. */
   .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(165deg, rgb(17 21 30 / 0.8), rgb(12 15 22 / 0.8)); }
-  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 470, 100cqb / 273); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
+  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 522, 100cqb / 277); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * { flex: 1 0 auto; box-sizing: border-box; display: grid; align-content: center; padding-block: calc(7 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * + * { border-block-start: 1px solid var(--rule); }
-  .dash-alt2-race .l { font-size: calc(15 * var(--u)); }
+  .dash-alt2-race .l { font-size: calc(17.5 * var(--u)); }
   .dash-alt2-date { font-size: calc(17 * var(--u)); font-weight: 500; line-height: 1.2; }
   /* As large as the longest title ("PewDiePie vs T-Series - Aleksander Effect") allows on one line. */
   .dash-alt2-title { font-size: calc(20.5 * var(--u)); font-weight: 700; }
-  .dash-alt2-race :is(.dash-alt2-row, .dash-excess) { grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr); }
+  .dash-alt2-race :is(.dash-alt2-row, .dash-excess) { grid-template-columns: minmax(0, 1.03fr) minmax(0, 1fr); }
   .dash-alt2-row > :last-child, .dash-alt2-race .dash-excess > :is(:nth-child(3), :last-child) { padding-inline-start: calc(14 * var(--u)); border-inline-start: 1px solid var(--rule); }
   .dash-alt2-gap { font-size: calc(50 * var(--u)); font-weight: 800; line-height: 1; }
   .dash-alt2-gap-7 { font-size: calc(41 * var(--u)); }
