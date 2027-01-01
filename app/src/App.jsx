@@ -10097,7 +10097,8 @@ export default function SocialBladeLive() {
               </div>
               {exPanelOn ? renderExcessReadout() : (
                 <div className="dash-alt2-takeovers">
-                  <span>Number of Takeovers: <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b></span>
+                  <span>Number of Takeovers:</span>
+                  <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b>
                   {/* When the latest one began. */}
                   {tsLastTakeoverMs != null && <small>{_fmtAlt2Clock(tsLastTakeoverMs, TIMEZONES[0])}</small>}
                 </div>
