@@ -5440,7 +5440,6 @@ const dashValueTicks = (id, lo, hi, ph) => {
   return out;
 };
 const DASH_TICK_FONT = { fontSize: 10, fontFamily: "Inter,Roboto,system-ui,sans-serif", fontVariantNumeric: "tabular-nums" };
-const DASH_TICK_FONT_MAJOR = { ...DASH_TICK_FONT, fontSize: 15, fontWeight: 700 };
 // Windows of a day or less: just the exact start and end times, plus midnight where the day changes
 // (its label is dropped when too close to an end; its gridline stays). Longer ones: round dates.
 // Customized layers are stable components passed as elements (recharts clones them with the
@@ -5553,7 +5552,7 @@ const DashEstFitLayer = ({ fitMode: mode, fitT0: t0, fitT1: t1, fitChans: chans,
   );
 };
 
-// markMillions: whole-million values get a large bright label and a stronger gridline.
+// markMillions: whole-million values get a white label.
 const dashAxes = (id, d, markMillions = false) => <Customized key="axes" component={<DashAxesLayer axId={id} axColors={d} markMillions={markMillions}/>}/>;
 const DashAxesLayer = ({ axId: id, axColors: d, markMillions, xAxisMap, yAxisMap }) => {
     const xs = Object.values(xAxisMap)[0]?.scale, ys = Object.values(yAxisMap)[0]?.scale;
@@ -5573,8 +5572,8 @@ const DashAxesLayer = ({ axId: id, axColors: d, markMillions, xAxisMap, yAxisMap
         <rect x={snap(x0)} y={snap(yt)} width={Math.round(x1 - x0)} height={Math.round(y1 - yt)} fill="none" stroke="#30364a"/>
         {dashValueTicks(id, lo, hi, y1 - yt).map(k => { const y = ys(k.v), major = markMillions && k.v !== 0 && Math.round(k.v) % 1e6 === 0; return (
           <g key={"y" + k.v}>
-            <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke={major ? "#56617a" : "#2c3244"} strokeDasharray={major ? undefined : "2 3"}/>
-            <text x={x0 - 6} y={y + (major ? 5 : 3.5)} textAnchor="end" fill={major ? d.TEXT : d.DIM} style={major ? DASH_TICK_FONT_MAJOR : DASH_TICK_FONT}>{k.label}</text>
+            <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke="#2c3244" strokeDasharray="2 3"/>
+            <text x={x0 - 6} y={y + 3.5} textAnchor="end" fill={major ? "#ffffff" : d.DIM} style={DASH_TICK_FONT}>{k.label}</text>
           </g>); })}
         {ticks.map(k => {
           const x = xs(k.t), hw = w(k.label) / 2;
