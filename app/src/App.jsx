@@ -39,10 +39,13 @@ const { H } = window.__DATA;
 const SCENARIO_INFO = {
   '':          { slug: 'aleksander', name: 'Aleksander Effect' },
   v45:         { slug: 'aleksander', name: 'Aleksander Effect' },
-  SuperbowlV2: { slug: 'superbowl',  name: 'Superbowl' },
+  SuperbowlV2: { slug: 'superbowl',  name: 'Superbowl', title: 'Super Bowl Ad' },
 };
 const _scenSlug = (d) => SCENARIO_INFO[d.id]?.slug ?? d.id.toLowerCase();
 const _scenName = (d) => SCENARIO_INFO[d.id]?.name ?? d.id;
+// The race title of the data shown. A scenario adds its `title`, or its name when it has none.
+const _raceTitle = () => DATA_100M ? 'PewDiePie to 100M'
+  : 'PewDiePie vs T-Series' + (ALT_SCEN ? ' - ' + (SCENARIO_INFO[ALT_DS.id]?.title ?? _scenName(ALT_DS)) : '');
 const ALT_DATASETS = Array.isArray(window.__DATA.ALT_DATASETS) ? window.__DATA.ALT_DATASETS : [];
 const _urlHas = (seg) => typeof window !== 'undefined' && window.location.pathname.split('/').includes(seg);
 const _urlDataset = () => ALT_DATASETS.find(d => _urlHas(_scenSlug(d))) || null;
@@ -10071,7 +10074,7 @@ export default function SocialBladeLive() {
           <div className="dash-alt2-box dash-alt2-race">
             <div className="dash-alt2-fit">
               <div className="dash-alt2-date">
-                <div className="dash-alt2-title">THE RACE — {chanA.name} vs {chanB.name}</div>
+                <div className="dash-alt2-title">{_raceTitle()}</div>
                 {etClock}
               </div>
               <div className="dash-alt2-row">
