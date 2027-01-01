@@ -10017,10 +10017,11 @@ export default function SocialBladeLive() {
   // Dashboard layout V2 (menu: Alt V2): PDP card | T-Series card | race box on top, then the tall
   // Total Subscribers chart beside a 3 x 2 grid with the gain charts above the gap charts.
   // "Feb 5 20:40:29 IST" for a TIMEZONES entry, with the daylight saving label when it applies.
-  const _fmtAlt2Clock = (ms, zone, withYear) => {
+  // full: "Tue, Feb 5, 2019 10:10:29 EST".
+  const _fmtAlt2Clock = (ms, zone, full) => {
     const off = zone.getOffset(ms), d = new Date(ms + off * 3600000);
     const label = zone.label === "EST" && off === -4 ? "EDT" : zone.label === "GMT" && off === 1 ? "BST" : zone.label;
-    const date = d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: withYear ? "numeric" : undefined });
+    const date = d.toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", ...(full && { weekday: "short", year: "numeric" }) });
     const t = [d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()].map(v => String(v).padStart(2, "0")).join(":");
     return `${date} ${t} ${label}`;
   };

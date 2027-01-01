@@ -396,7 +396,10 @@
   }
   .dash-alt2-fit .l { color: var(--ui-dim); font-size: calc(12.5 * var(--u)); font-weight: 400; }
   .dash-alt2-chan .dash-chan-head { margin: 0; gap: calc(14 * var(--u)); }
-  .dash-alt2-chan .dash-chan-name { font-size: calc(33 * var(--u)); }
+  /* Name and count: a softer shadow than the icon's. The count is shadowed as a whole with a filter,
+     since each rolling digit is clipped to its own box. */
+  .dash-alt2-chan .dash-chan-name { font-size: calc(33 * var(--u)); text-shadow: 0 calc(1.5 * var(--u)) calc(3 * var(--u)) rgb(0 0 0 / 0.45); }
+  .dash-alt2-chan .dash-count .casino { filter: drop-shadow(0 calc(1.5 * var(--u)) calc(1.5 * var(--u)) rgb(0 0 0 / 0.45)); }
   .dash-alt2-chan .dash-count { font-size: calc(64 * var(--u)); }
   /* 9 digits (100M+): about as wide as 8 digits at full size. */
   .dash-alt2-chan .dash-count-9 { font-size: calc(57 * var(--u)); }
