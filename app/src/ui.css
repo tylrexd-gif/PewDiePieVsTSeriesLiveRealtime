@@ -421,10 +421,10 @@
 
   /* Race box: date, gap | lead, takeovers | time ahead, milestone bars. Dividers run between the rows
      and, at one shared position, between the two columns. The rows share any spare height, so the
-     space on both sides of a divider stays equal. Nothing in it is smaller than 17u. */
+     space on both sides of a divider stays equal. Nothing in it is smaller than 15u. */
   .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(165deg, rgb(17 21 30 / 0.8), rgb(12 15 22 / 0.8)); }
-  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 522, 100cqb / 277); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
-  .dash-alt2-race > .dash-alt2-fit > * { flex: 1 0 auto; box-sizing: border-box; display: grid; align-content: center; padding-block: calc(7 * var(--u)); }
+  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 522, 100cqb / 291); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
+  .dash-alt2-race > .dash-alt2-fit > * { flex: 1 0 auto; box-sizing: border-box; display: grid; align-content: center; padding-block: calc(6 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * + * { border-block-start: 1px solid var(--rule); }
   .dash-alt2-race :is(.l, .dash-excess-diff) { color: var(--ui-text); }
   .dash-alt2-race .l { font-size: calc(17.5 * var(--u)); }

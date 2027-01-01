@@ -6390,7 +6390,7 @@ const DashTooltip =({active,payload,label,fmtMode,dc,flare,flareDark,audits,audi
 };
 
 // LAYOUT: Dashboard PDP/TS milestone - see LAYOUTS.md
-const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flareDark,duration=0,seekToken=0,defaultLayout=false,barsOnly=false}) => {
+const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flareDark,duration=0,seekToken=0,defaultLayout=false,raceBox=false}) => {
   const pdpDisp = pdpSubs ?? null;
   const tsDisp  = tsSubs  ?? null;
   const d = dc || DC;
@@ -6412,8 +6412,8 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
   const pad       = flare ? "4px 0 5px"   : `${u(6)} 0 ${u(9)}`;
   const headerFs  = flare ? 8             : u(13);
   const headerMb  = flare ? 3             : u(5);
-  const barH      = flare ? "12px"        : u(barsOnly ? 24 : 23);
-  const barFs     = flare ? 9             : u(barsOnly ? 17 : 15);
+  const barH      = flare ? "12px"        : u(23);
+  const barFs     = flare ? 9             : u(raceBox ? 17 : 15);
   const barSide   = flare ? 6             : u(11);
   const etaPad    = flare ? "3px 6px 0"   : `${u(5)} ${u(11)} 0`;
   const etaFs     = flare ? 8             : u(13);
@@ -6435,7 +6435,7 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
     const hr=d.getUTCHours();
     return mon+" "+(hr%12||12)+(hr<12?"am":"pm")+" "+_dispTzLabel(ts);
   };
-  const renderBar=(label,val,color,gradStart,roundTop,eta=null)=>{
+  const renderBar=(label,val,color,gradStart,roundTop)=>{
     const next=val!=null?nextMs(val):null;
     const prev=val!=null?prevMs(val):null;
     const pct=val!=null&&next!==prev?((val-prev)/(next-prev))*100:0;
@@ -6447,8 +6447,7 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
           {label} -> {next!=null?(next/1e6).toFixed(0)+"M":"\u2014"}
         </div>
         <div style={{position:"absolute",top:0,right:barSide,height:"100%",display:"flex",alignItems:"center",fontSize:barFs,fontWeight:600,color:barLabelColor,textShadow:barLabelShadow,fontVariantNumeric:"tabular-nums"}}>
-          {eta && <span style={{fontWeight:500}}>by {fmtEta(eta)}</span>}
-          <span style={barsOnly?{minWidth:"3.9em",textAlign:"right"}:undefined}>{(Math.floor(pct * 10) / 10).toFixed(1)}%</span>
+          {(Math.floor(pct * 10) / 10).toFixed(1)}%
         </div>
       </div>
     );
@@ -6489,11 +6488,16 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
     );
   }
 
-  // Alt V2: just the two bars, larger, with each finish date inside its bar.
-  if (barsOnly) return (
+  // Alt V2: no heading, short names and larger text; the finish dates are under the bars as in Alt.
+  if (raceBox) return (
     <div style={{whiteSpace:"nowrap"}}>
-      {renderBar("PDP",pdpDisp,d.PDP,pdpGradStart,true,pdpEta)}
-      {renderBar("T-S",tsDisp,d.TS,tsGradStart,false,tsEta)}
+      {renderBar("PDP",pdpDisp,d.PDP,pdpGradStart,true)}
+      {renderBar("T-S",tsDisp,d.TS,tsGradStart,false)}
+      <div style={{display:"flex",justifyContent:"space-between",paddingTop:u(5),fontSize:u(15),fontVariantNumeric:"tabular-nums"}}>
+        {[["PDP",d.PDP,pdpNext,pdpEta],["T-S",d.TS,tsNext,tsEta]].map(([name,color,next,eta])=>(
+          <span key={name} style={{color}}>{name} to {next!=null?(next/1e6).toFixed(0)+"M":"\u2014"} by: <span style={{color:d.TEXT,fontWeight:600}}>{fmtEta(eta)}</span></span>
+        ))}
+      </div>
     </div>
   );
 
@@ -11062,7 +11066,7 @@ export default function SocialBladeLive() {
       {/* LAYOUT: Dashboard entry point - see LAYOUTS.md */}
       {view === "dashboard" && (() => {
         const barH = barHidden ? 0 : ctrlBarH;
-        const normalMilestoneEl = <DashMilestone pdpSubs={mileDisplayPt} tsSubs={mileDisplayTt} pdpDaily={predRatePdp} tsDaily={predRateTs} curTime={curTime} dc={eDC} duration={isRTMode?dur:0} seekToken={seekToken} defaultLayout={false} barsOnly={dashLayout === 3}/>;
+        const normalMilestoneEl = <DashMilestone pdpSubs={mileDisplayPt} tsSubs={mileDisplayTt} pdpDaily={predRatePdp} tsDaily={predRateTs} curTime={curTime} dc={eDC} duration={isRTMode?dur:0} seekToken={seekToken} defaultLayout={false} raceBox={dashLayout === 3}/>;
         const dashMilestoneEl = normalMilestoneEl;
         if (dashShowCharts) {
           // Charts Show Excess: live end-dot values from the excess series at curTime.
