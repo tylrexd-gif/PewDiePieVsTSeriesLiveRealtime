@@ -5440,6 +5440,7 @@ const dashValueTicks = (id, lo, hi, ph) => {
   return out;
 };
 const DASH_TICK_FONT = { fontSize: 10, fontFamily: "Inter,Roboto,system-ui,sans-serif", fontVariantNumeric: "tabular-nums" };
+const DASH_TICK_FONT_MAJOR = { ...DASH_TICK_FONT, fontSize: 15, fontWeight: 700 };
 // Windows of a day or less: just the exact start and end times, plus midnight where the day changes
 // (its label is dropped when too close to an end; its gridline stays). Longer ones: round dates.
 // Customized layers are stable components passed as elements (recharts clones them with the
@@ -5552,8 +5553,9 @@ const DashEstFitLayer = ({ fitMode: mode, fitT0: t0, fitT1: t1, fitChans: chans,
   );
 };
 
-const dashAxes = (id, d) => <Customized key="axes" component={<DashAxesLayer axId={id} axColors={d}/>}/>;
-const DashAxesLayer = ({ axId: id, axColors: d, xAxisMap, yAxisMap }) => {
+// markMillions: whole-million values get a large bright label and a stronger gridline.
+const dashAxes = (id, d, markMillions = false) => <Customized key="axes" component={<DashAxesLayer axId={id} axColors={d} markMillions={markMillions}/>}/>;
+const DashAxesLayer = ({ axId: id, axColors: d, markMillions, xAxisMap, yAxisMap }) => {
     const xs = Object.values(xAxisMap)[0]?.scale, ys = Object.values(yAxisMap)[0]?.scale;
     if (!xs || !ys) return null;
     const [t0, t1] = xs.domain(), [x0, x1] = xs.range(), [lo, hi] = ys.domain(), [ya, yb] = ys.range();
@@ -5569,10 +5571,10 @@ const DashAxesLayer = ({ axId: id, axColors: d, xAxisMap, yAxisMap }) => {
       <g style={{ pointerEvents: "none" }}>
         {/* Plot-area outline: shows exactly where the data box starts and ends. */}
         <rect x={snap(x0)} y={snap(yt)} width={Math.round(x1 - x0)} height={Math.round(y1 - yt)} fill="none" stroke="#30364a"/>
-        {dashValueTicks(id, lo, hi, y1 - yt).map(k => { const y = ys(k.v); return (
+        {dashValueTicks(id, lo, hi, y1 - yt).map(k => { const y = ys(k.v), major = markMillions && k.v !== 0 && Math.round(k.v) % 1e6 === 0; return (
           <g key={"y" + k.v}>
-            <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke="#2c3244" strokeDasharray="2 3"/>
-            <text x={x0 - 6} y={y + 3.5} textAnchor="end" fill={d.DIM} style={DASH_TICK_FONT}>{k.label}</text>
+            <line x1={x0} x2={x1} y1={snap(y)} y2={snap(y)} stroke={major ? "#56617a" : "#2c3244"} strokeDasharray={major ? undefined : "2 3"}/>
+            <text x={x0 - 6} y={y + (major ? 5 : 3.5)} textAnchor="end" fill={major ? d.TEXT : d.DIM} style={major ? DASH_TICK_FONT_MAJOR : DASH_TICK_FONT}>{k.label}</text>
           </g>); })}
         {ticks.map(k => {
           const x = xs(k.t), hw = w(k.label) / 2;
@@ -6407,8 +6409,8 @@ const DashMilestone = ({pdpSubs,tsSubs,pdpDaily,tsDaily,curTime:ct,dc,flare,flar
   const pad       = flare ? "4px 0 5px"   : `${u(6)} 0 ${u(9)}`;
   const headerFs  = flare ? 8             : u(13);
   const headerMb  = flare ? 3             : u(5);
-  const barH      = flare ? "12px"        : u(barsOnly ? 31 : 23);
-  const barFs     = flare ? 9             : u(barsOnly ? 18 : 15);
+  const barH      = flare ? "12px"        : u(barsOnly ? 24 : 23);
+  const barFs     = flare ? 9             : u(barsOnly ? 17 : 15);
   const barSide   = flare ? 6             : u(11);
   const etaPad    = flare ? "3px 6px 0"   : `${u(5)} ${u(11)} 0`;
   const etaFs     = flare ? 8             : u(13);
@@ -10033,7 +10035,7 @@ export default function SocialBladeLive() {
         <div className="dash-chan-subs">{subsLabel}{chan.estTag && <span className="dash-est-tag">{chan.estTag}</span>}</div>
         {showRates && <>
           <div className="dash-alt2-pills">
-            {["1m","1h","1d"].map((label,i)=><span key={label}><b>{_fmtAlt2Gain(chan.rates[i])}</b> / {label}</span>)}
+            {["1m","1h","1d"].map((label,i)=><span key={label}><b>{_fmtAlt2Gain(chan.rates[i])}</b><span>/ {label}</span></span>)}
           </div>
           <div className="dash-alt2-audit">Audit: {dashAuditValue(chan.lastAudit)}</div>
         </>}
@@ -10140,7 +10142,7 @@ export default function SocialBladeLive() {
         <ResponsiveContainer width="100%" height={h}>
           <LineChart data={totalData} margin={{top:4,right:70,bottom:0,left:0}}>
             {dashEstBg(devEstCharts, totTMin, curTime, dashChanFilter==='pdp'?['pdp']:dashChanFilter==='ts'?['ts']:['pdp','ts'], devEstMethod)}
-            {dashAxes("total", eDC)}
+            {dashAxes("total", eDC, dashLayout === 3)}
             <XAxis dataKey="t" type="number" domain={totXDom} allowDataOverflow height={22} tick={false} axisLine={{stroke:eDC.BORDER}} tickLine={false}/>
             {dashEvents && chartEventLines(totTMin, curTime)}
             <YAxis tick={false} axisLine={false} tickLine={false} width={56} domain={totDom} allowDataOverflow/>

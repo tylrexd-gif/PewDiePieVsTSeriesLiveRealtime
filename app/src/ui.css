@@ -402,20 +402,24 @@
   .dash-alt2-chan .dash-chan-subs { margin: 0; font-size: calc(14 * var(--u)); }
   /* Gains: three pills in the channel's color, the last audit under them. Fixed columns, so a pill never
      changes size or position with its number. */
-  .dash-alt2-pills { display: grid; grid-template-columns: repeat(3, calc(122 * var(--u))); justify-content: center; gap: calc(8 * var(--u)); color: #aab3c2; font-size: calc(17 * var(--u)); text-align: center; }
-  .dash-alt2-pills > span { padding-block: calc(3 * var(--u)); border-radius: calc(6 * var(--u)); background: color-mix(in srgb, var(--chan) 20%, transparent); }
+  .dash-alt2-pills { display: grid; grid-template-columns: repeat(3, calc(122 * var(--u))); justify-content: center; gap: calc(8 * var(--u)); color: #aab3c2; font-size: calc(17 * var(--u)); }
+  /* The number ends at --end and grows leftward, so its last digit and the "/ 1m" never shift when it
+     gains or loses a digit. --end centers a typical number of that pill. */
+  .dash-alt2-pills > span { --end: 62; display: grid; grid-template-columns: calc(var(--end) * var(--u)) auto; justify-content: start; column-gap: 0.28em; padding-block: calc(3 * var(--u)); border-radius: calc(6 * var(--u)); background: color-mix(in srgb, var(--chan) 20%, transparent); }
   .dash-alt2-audit { color: #aab3c2; font-size: calc(15 * var(--u)); text-align: center; }
   .dash-alt2-audit .dash-audit { font-weight: 600; }
   .dash-alt2-audit .dash-audit small { position: static; margin-inline-start: 0.35em; font-size: 1em; }
-  .dash-alt2-pills b { color: color-mix(in srgb, var(--chan) 78%, white); font-weight: 600; }
+  .dash-alt2-pills > :nth-child(2) { --end: 73; }
+  .dash-alt2-pills > :nth-child(3) { --end: 77.5; }
+  .dash-alt2-pills b { justify-self: end; color: color-mix(in srgb, var(--chan) 78%, white); font-weight: 600; }
 
-  .dash-alt2-clock { color: var(--ui-dim); font-size: calc(16 * var(--u)); line-height: 1.15; }
+  .dash-alt2-clock { color: var(--ui-text); font-size: calc(16 * var(--u)); line-height: 1.15; }
 
   /* Race box: date, gap | lead, takeovers | time ahead, milestone bars. Dividers run between the rows
      and, at one shared position, between the two columns. The rows share any spare height, so the
      space on both sides of a divider stays equal. Nothing in it is smaller than 15u. */
   .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(165deg, rgb(17 21 30 / 0.8), rgb(12 15 22 / 0.8)); }
-  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 470, 100cqb / 270); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
+  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 470, 100cqb / 257); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * { flex: 1 0 auto; box-sizing: border-box; display: grid; align-content: center; padding-block: calc(7 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * + * { border-block-start: 1px solid var(--rule); }
   .dash-alt2-race .l { font-size: calc(15 * var(--u)); }
