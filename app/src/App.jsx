@@ -10099,7 +10099,7 @@ export default function SocialBladeLive() {
                 <div className="dash-alt2-takeovers">
                   <span>Number of Takeovers: <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b></span>
                   {/* When the latest one began. */}
-                  {tsLastTakeoverMs != null && <span>{_fmtAlt2Clock(tsLastTakeoverMs, TIMEZONES[0])}</span>}
+                  {tsLastTakeoverMs != null && <small>{_fmtAlt2Clock(tsLastTakeoverMs, TIMEZONES[0])}</small>}
                 </div>
               )}
               {milestoneEl}
