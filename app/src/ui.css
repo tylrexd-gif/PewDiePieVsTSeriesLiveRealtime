@@ -378,11 +378,11 @@
   .dash-layout-alt2 {
     --ui-bg: #0a0e16; --ui-surface: #101621; --ui-border: #232b3a;
     flex-direction: column; gap: 10px; padding: 10px;
-    background: radial-gradient(70% 90% at 0% 0%, #13254a, transparent), radial-gradient(70% 90% at 100% 0%, #33151f, transparent), var(--ui-bg);
+    background: linear-gradient(#0c111b, #090c13);
   }
   .dash-alt2-top { flex: 0 0 39%; min-block-size: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .dash-alt2-box { container-type: size; min-inline-size: 0; overflow: hidden; box-sizing: border-box; background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: 10px; }
-  .dash-alt2-chan { background: linear-gradient(150deg, color-mix(in srgb, var(--chan) 32%, var(--ui-surface)), color-mix(in srgb, var(--chan) 8%, var(--ui-surface)) 85%); border: 2px solid var(--chan); box-shadow: 0 0 10px color-mix(in srgb, var(--chan) 45%, transparent); }
+  .dash-alt2-chan { background: linear-gradient(160deg, color-mix(in srgb, var(--chan) 17%, var(--ui-surface)), color-mix(in srgb, var(--chan) 10%, var(--ui-surface))); border: 2px solid var(--chan); box-shadow: 0 0 10px color-mix(in srgb, var(--chan) 45%, transparent); }
   .dash-alt2-fit {
     --u: min(100cqi / 440, 100cqb / 256);
     box-sizing: border-box; block-size: 100%;
@@ -406,7 +406,7 @@
   /* Race box: date, gap | lead, takeovers | time ahead, milestone bars. Dividers run between the rows
      and, at one shared position, between the two columns. The rows share any spare height, so the
      space on both sides of a divider stays equal. Nothing in it is smaller than 15u. */
-  .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(115deg, #16284a, var(--ui-surface) 48%, #321a25); }
+  .dash-alt2-race { --rule: rgb(255 255 255 / 0.11); background: linear-gradient(165deg, #151c2a, #0f141e); }
   .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 470, 100cqb / 270); padding-block: calc(4 * var(--u)); font-size: calc(17 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * { flex: 1 0 auto; box-sizing: border-box; display: grid; align-content: center; padding-block: calc(7 * var(--u)); }
   .dash-alt2-race > .dash-alt2-fit > * + * { border-block-start: 1px solid var(--rule); }
@@ -424,7 +424,7 @@
 
   .dash-alt2-grid { flex: 1; min-block-size: 0; display: grid; gap: 10px; grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1.45fr) repeat(3, minmax(0, 1fr)); }
   .dash-alt2-grid > :first-child { grid-row: span 2; }
-  .dash-layout-alt2 .dash-card { border-radius: 10px; background: linear-gradient(165deg, #1a2436, #111825 45%, #0c111b); }
+  .dash-layout-alt2 .dash-card { border-radius: 10px; background: linear-gradient(165deg, #141b28, #0f141e); }
 
   /* Default/Default+: channels | clocks, then Sub Gap | milestone | ahead. Cards spread their content over
      their height (space-evenly), so spare height never collects in one place. */
