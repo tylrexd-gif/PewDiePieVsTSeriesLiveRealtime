@@ -10000,48 +10000,31 @@ export default function SocialBladeLive() {
       </div>
     );
   };
-  // Side-by-side dashboard layout V2 (menu: Alt V2): framed panels, channel-bound local clocks,
-  // 24h background curves, head-to-head momentum bars + growth gap, and a 4-row chart grid with
-  // a full-width Subscriber Gap hero chart.
+  // Dashboard layout V2 (menu: Alt V2): PDP card | T-Series card | race box on top, then the tall
+  // Total Subscribers chart beside a 3 x 2 grid with the gain charts above the gap charts.
   const _fmtAlt2Clock = (ms, offHours, label) => {
     const d = new Date(ms + offHours * 3600000);
     const t = [d.getUTCHours(), d.getUTCMinutes(), d.getUTCSeconds()].map(v => String(v).padStart(2, "0")).join(":");
     return `${t} ${label}`;
   };
-  const _fmtAlt2Net = (diff) => {
-    if (diff == null) return "--";
-    const abs = Math.abs(diff);
-    const num = abs >= 10000 ? (abs / 1000).toFixed(1) + "k"
-      : abs >= 1000 ? (abs / 1000).toFixed(2).replace(/\.00$/, "") + "k"
-      : Math.round(abs).toLocaleString();
-    return (diff >= 0 ? "PDP +" : "T-S +") + num;
-  };
-  const dashAltV2Channel = (chan, leading, subsLabel, showRates, flag, localClock) => (
-    <div className="dash-chan dash-alt2-chan dash-def-bg" style={{"--chan":chan.color}}>
-      <DashBgSpark data={dashBgTotalData} k={chan.ch === "pdp" ? "pt" : "tt"} curTime={curTime}
-        live={_bgLive ? (chan.ch === "pdp" ? _bgLive.pt : _bgLive.tt) : null} color={chan.color}/>
-      <div className="dash-chan-head">
-        <img src={chan.icon} alt=""/>
-        <div className="dash-chan-id">
-          <div className="dash-chan-title">
-            <span className="dash-chan-name" style={{color:chan.color}}>{chan.name}</span>
-            {flag && <span className="dash-flag dash-alt2-flag">{flag}</span>}
-            <span className="dash-chan-crown" role="img" aria-label="Ahead" style={{visibility:leading?"visible":"hidden"}}>👑</span>
+  const dashAltV2Channel = (chan, leading, subsLabel, showRates) => (
+    <div className="dash-alt2-box dash-alt2-chan" style={{"--chan":chan.color}}>
+      <div className="dash-alt2-fit">
+        {dashChanHead(chan, leading, null, true)}
+        <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
+        <div className="dash-chan-subs">{subsLabel}{chan.estTag && <span className="dash-est-tag">{chan.estTag}</span>}</div>
+        {showRates && <>
+          <div className="dash-alt2-rates">
+            {[0,1,2].map(i=>(
+              <div key={i}>
+                <b style={{color:chan.rates[i]!=null?(chan.rates[i]>=0?"#4ade80":"#f87171"):eDC.DIM}}>{_dashRate(chan.rates[i])}</b>
+                <div className="l">{chan.rateLabels[i]}</div>
+              </div>
+            ))}
           </div>
-        </div>
-        {localClock && <div className="dash-alt2-local-tz">{localClock}</div>}
+          <div className="dash-alt2-audit"><span className="l">Audit:</span> {dashAuditValue(chan.lastAudit)}</div>
+        </>}
       </div>
-      <div className="sub-count dash-count">{dashRenderCounter(chan.display)}</div>
-      <div className="dash-chan-subs">{subsLabel}{chan.estTag && <span className="dash-est-tag">{chan.estTag}</span>}</div>
-      {showRates && <div className="dash-rates dash-alt2-rates">
-        {[0,1,2].map(i=>(
-          <div key={i} className="dash-rate">
-            <div>{chan.rateLabels[i]}</div>
-            <div style={{color:chan.rates[i]!=null?(chan.rates[i]>=0?"#4ade80":"#f87171"):eDC.DIM}}>{_dashRate(chan.rates[i])}</div>
-          </div>
-        ))}
-        <div className="dash-rate dash-rate-audit"><div>Audit</div><div>{dashAuditValue(chan.lastAudit)}</div></div>
-      </div>}
     </div>
   );
   const renderAltV2Dashboard = ({
@@ -10052,18 +10035,17 @@ export default function SocialBladeLive() {
   }) => {
     const tzMs = tzDisplayMs || curPoint?.t || curTime;
     const showTz = !flareHides("timezones") && tzMs;
-    const estOff = showTz ? _getEasternOffset(tzMs) : -5;
-    const estLbl = estOff === -4 ? "EDT" : "EST";
-    const ukOff  = showTz ? _getUKOffset(tzMs) : 0;
-    const ukLbl  = ukOff === 1 ? "BST" : "GMT";
-    const estDateObj = showTz ? new Date(tzMs + estOff * 3600000) : null;
-    const estDateStr = estDateObj ? estDateObj.toLocaleDateString("en-US",{timeZone:"UTC",weekday:"short",month:"short",day:"numeric",year:"numeric"}) : "";
-    const ukClock = showTz ? <><span className="dash-flag">{"\ud83c\uddec\ud83c\udde7"}</span> {_fmtAlt2Clock(tzMs, ukOff, ukLbl)}</> : null;
-    const inClock = showTz ? <><span className="dash-flag">{"\ud83c\uddee\ud83c\uddf3"}</span> {_fmtAlt2Clock(tzMs, 5.5, "IST")}</> : null;
+    // Eastern, UK, India, each with its own daylight saving label.
+    const clocks = showTz ? TIMEZONES.map(z => {
+      const off = z.getOffset(tzMs);
+      const label = z.label === "EST" && off === -4 ? "EDT" : z.label === "GMT" && off === 1 ? "BST" : z.label;
+      return { off, flag: z.flag, text: _fmtAlt2Clock(tzMs, off, label) };
+    }) : [];
+    const dateStr = showTz ? new Date(tzMs + clocks[0].off * 3600000).toLocaleDateString("en-US",{timeZone:"UTC",month:"short",day:"numeric",year:"numeric"}) : "";
 
     const psOn = dashPerSecond && chartCfg.gainData[7] != null;
     const shortCi = alt2ShortWin === 0 ? 0 : 1;
-    const shortGapLabel = alt2ShortWin === 0 ? "10min Gap" : "1hr Gap";
+    const shortGapLabel = alt2ShortWin === 0 ? "10min Sub Gap" : "1hr Sub Gap";
     const shortWinChips = (
       <React.Fragment>
         <DashChip on={alt2ShortWin === 0} onClick={() => setAlt2ShortWin(0)}>10m</DashChip>
@@ -10078,105 +10060,57 @@ export default function SocialBladeLive() {
       </React.Fragment>
     );
 
-    const momRows = [
-      { lbl: "1m", a: chanA.rates[0], b: chanB.rates[0] },
-      { lbl: "1h", a: chanA.rates[1], b: chanB.rates[1] },
-      { lbl: "1d", a: chanA.rates[2], b: chanB.rates[2] },
-    ];
-
     return (
-      <div className="ui dash dash-layout-alt dash-layout-alt2" style={{height:`calc(100vh - ${barH}px)`}}>
-        {/* LEFT SCOREBOARD */}
-        <div className="dash-alt2-left">
-          <div className="dash-alt2-fit">
-            {dashAltV2Channel(chanA, leadingIsA, subsLabel, showRates, "\ud83c\uddf8\ud83c\uddea", ukClock)}
-
-            {/* Centerpiece: Sub Gap + Channel Ahead + Head-to-Head Momentum */}
-            <div className="dash-panel dash-alt2-gap-card">
-              <div className="dash-alt2-gap-top">
-                <div className="dash-alt2-gap-main">
+      <div className="ui dash dash-layout-alt2" style={{height:`calc(100vh - ${barH}px)`}}>
+        <div className="dash-alt2-top">
+          {dashAltV2Channel(chanA, leadingIsA, subsLabel, showRates)}
+          {dashAltV2Channel(chanB, !leadingIsA, subsLabel, showRates)}
+          <div className="dash-alt2-box dash-alt2-race">
+            <div className="dash-alt2-fit">
+              <div className="dash-alt2-date">
+                <b>{showTz && `${dateStr} ${clocks[0].text}`}</b>
+                <span><span className="l">Speed</span> {simSpeedLabel}</span>
+              </div>
+              <div className="dash-alt2-pair">
+                <div>
                   <div className="l">Sub Gap</div>
-                  <div className="v" style={{color:dashGapColor(gap, leadingIsA)}}>{dashRenderSubGap(gap)}</div>
+                  <div className="dash-alt2-gap" style={{color:dashGapColor(gap, leadingIsA)}}>{dashRenderSubGap(gap)}</div>
                 </div>
-                <div className="dash-alt2-gap-ahead">
+                <div>
                   <div className="l">{aheadLabel}</div>
-                  <div className="n" style={{color:leadingIsA?chanA.color:chanB.color}}>{aheadName}</div>
-                  <div className="d">{leadDuration}</div>
+                  <div className="dash-alt2-ahead" style={{color:leadingIsA?chanA.color:chanB.color}}>{aheadName}</div>
+                  <b>{leadDuration}</b>
                 </div>
               </div>
-              {showRates && <div className="dash-alt2-mom">
-                {momRows.map(r => {
-                  const has = r.a != null && r.b != null;
-                  let pPct = 50;
-                  if (has) {
-                    if (r.a > 0 && r.b > 0) pPct = Math.max(4, Math.min(96, (r.a / (r.a + r.b)) * 100));
-                    else if (r.a > 0 && r.b <= 0) pPct = 100;
-                    else if (r.b > 0 && r.a <= 0) pPct = 0;
-                  }
-                  const diff = has ? r.a - r.b : null;
-                  const diffColor = diff == null ? eDC.DIM : diff >= 0 ? chanA.color : chanB.color;
-                  return (
-                    <div key={r.lbl} className="dash-alt2-mom-row">
-                      <span className="m-lbl">{r.lbl}</span>
-                      <div className="m-bar">
-                        <div className="m-a" style={{width: `${pPct}%`, background: chanA.color}}/>
-                        <div className="m-b" style={{width: `${100 - pPct}%`, background: chanB.color}}/>
-                      </div>
-                      <span className="m-net" style={{color: diffColor}}>{_fmtAlt2Net(diff)}</span>
-                    </div>
-                  );
-                })}
-              </div>}
-            </div>
-
-            {dashAltV2Channel(chanB, !leadingIsA, subsLabel, showRates, "\ud83c\uddee\ud83c\uddf3", inClock)}
-
-            {/* Framed Milestone */}
-            <div className="dash-panel dash-alt2-mile">{milestoneEl}</div>
-
-            {/* Balanced Footer: Primary Clock + Speed | Takeovers + Time Ahead */}
-            <div className="dash-panel dash-alt2-foot">
-              <div className="dash-alt2-foot-clock">
-                {showTz && <>
-                  <div className="d">{estDateStr}</div>
-                  <div className="t"><b>{_fmtAlt2Clock(tzMs, estOff, estLbl)}</b> <span className="dash-flag">{"\ud83c\uddfa\ud83c\uddf8"}</span></div>
-                </>}
-                <div className="spd">
-                  <span className="l">Speed</span>{" "}
-                  <b>{effectiveSpeed!=null?Math.round(effectiveSpeed)+"s/s":shownMult.toFixed(shownMult<10?2:0)+"x"}</b>
-                </div>
-              </div>
-              <div className="dash-alt2-foot-stats">
-                {exPanelOn ? renderExcessReadout() : (
-                  <div className="dash-takeovers">
+              {exPanelOn ? renderExcessReadout() : (
+                <div className="dash-alt2-pair">
+                  <div>
                     <div className="l">Number of Takeovers</div>
-                    <div><b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b> <span className="l">({tsTakeoverCount})</span></div>
+                    <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b> <span className="l">({tsTakeoverCount})</span>
+                  </div>
+                  <div>
                     <div className="l">Total Time T-Series Ahead</div>
                     <b style={{color:eDC.TS}}>{tsAheadSecs}</b>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
+              <div>{milestoneEl}</div>
+              {showTz && <div className="dash-alt2-clocks">
+                {clocks.map(c => <span key={c.flag}>{c.text} <span className="dash-flag">{c.flag}</span></span>)}
+              </div>}
             </div>
           </div>
         </div>
 
-        {/* RIGHT CHART WALL: 3 aligned 2-col rows + Full-Width Subscriber Gap Hero */}
-        <div className="dash-right dash-alt2-right">
-          <div className="dash-row">
-            {renderDashGainChart(psOn ? 7 : shortCi, "100%", chartCfg, shortWinChips)}
-            {renderDashGapChart(shortCi, shortGapLabel, "100%", chartCfg, shortWinChips)}
-          </div>
-          <div className="dash-row">
-            {renderDashGainChart(2, "100%", chartCfg)}
-            {renderDashGapChart(2, "24hr Gap", "100%", chartCfg)}
-          </div>
-          <div className="dash-row">
-            {dashRawDelta ? renderDashRawDeltaChart() : renderDashGainChart(alt2MedCi, "100%", chartCfg, medWinChips)}
-            {renderDashTotalCharts(chartCfg, "100%", null, 'subs')}
-          </div>
-          <div className="dash-row dash-alt2-hero-row" style={{"--cols":1}}>
-            {renderDashTotalCharts(chartCfg, "100%", null, 'gap')}
-          </div>
+        {/* Total Subscribers spans both rows; the rest fill in order, gains then gaps. */}
+        <div className="dash-alt2-grid">
+          {renderDashTotalCharts(chartCfg, "100%", null, 'subs')}
+          {renderDashGainChart(psOn ? 7 : shortCi, "100%", chartCfg, shortWinChips)}
+          {renderDashGainChart(2, "100%", chartCfg)}
+          {dashRawDelta ? renderDashRawDeltaChart() : renderDashGainChart(alt2MedCi, "100%", chartCfg, medWinChips)}
+          {renderDashGapChart(shortCi, shortGapLabel, "100%", chartCfg, shortWinChips)}
+          {renderDashGapChart(2, "24hr Sub Gap", "100%", chartCfg)}
+          {renderDashTotalCharts(chartCfg, "100%", null, 'gap')}
         </div>
       </div>
     );
