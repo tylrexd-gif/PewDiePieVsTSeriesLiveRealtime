@@ -400,18 +400,29 @@
   .dash-alt2-audit .dash-audit { font-weight: 600; }
   .dash-alt2-audit .dash-audit small { position: static; margin-inline-start: 0.35em; font-size: 1em; }
 
-  /* Race box: taller content than the channel cards, so it has its own reference height. */
-  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 420, 100cqb / 296); padding-block: calc(10 * var(--u)); }
-  .dash-alt2-race > .dash-alt2-fit > * + * { padding-block-start: calc(6 * var(--u)); border-block-start: 1px solid var(--ui-border); }
-  .dash-alt2-date { display: flex; justify-content: space-between; align-items: baseline; }
-  .dash-alt2-date > b { font-size: calc(17 * var(--u)); }
-  .dash-alt2-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: calc(12 * var(--u)); }
-  .dash-alt2-gap { font-size: calc(40 * var(--u)); font-weight: 800; line-height: 1.05; }
-  .dash-alt2-ahead { font-size: calc(18 * var(--u)); font-weight: 700; line-height: 1.2; }
-  /* The excess readout's four lines as two columns, the height of the takeover stats it replaces. */
-  .dash-alt2-race .dash-excess { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: calc(12 * var(--u)); }
-  .dash-alt2-race .dash-excess > :last-child { grid-area: 1 / 2; }
-  .dash-alt2-clocks { display: flex; justify-content: space-between; font-size: calc(13.5 * var(--u)); font-weight: 600; }
+  .dash-alt2-clock { color: var(--ui-dim); font-size: calc(16 * var(--u)); line-height: 1.15; }
+
+  /* Race box: rows run edge to edge (left item, right item), with the spare height shared evenly
+     between them. Its reference box has the real box's proportions, so the text fills it both ways. */
+  .dash-alt2-race > .dash-alt2-fit { --u: min(100cqi / 490, 100cqb / 246); }
+  .dash-alt2-race .l { font-size: calc(14 * var(--u)); }
+  .dash-alt2-row { display: flex; justify-content: space-between; align-items: center; }
+  .dash-alt2-row > :last-child { text-align: end; }
+  .dash-alt2-date { align-items: baseline; }
+  .dash-alt2-date > b { font-size: calc(20 * var(--u)); line-height: 1.1; }
+  .dash-alt2-gap { font-size: calc(48 * var(--u)); font-weight: 800; line-height: 1; }
+  /* Small enough for "118 (348)" beside "137d 1h 2m 4s". */
+  .dash-alt2-stats, .dash-alt2-stats .l { font-size: calc(13 * var(--u)); }
+  .dash-alt2-ahead { font-size: calc(24 * var(--u)); font-weight: 700; line-height: 1.15; }
+  .dash-alt2-ahead + b { font-size: calc(17 * var(--u)); }
+  /* Drop the milestone block's own outer padding: the rows' spacing covers it. */
+  .dash-alt2-mile { margin-block: calc(-6 * var(--u)) calc(-9 * var(--u)); }
+  /* The excess readout's four lines as two rows. One row more than the takeover stats it replaces. */
+  .dash-alt2-race > .dash-alt2-fit:has(.dash-excess) { --u: min(100cqi / 490, 100cqb / 262); }
+  .dash-alt2-race .dash-excess { display: grid; grid-template-columns: auto auto; justify-content: space-between; }
+  .dash-alt2-race .dash-excess > :nth-child(even) { grid-column: 1; }
+  .dash-alt2-race .dash-excess > :nth-child(3) { grid-area: 2 / 2; text-align: end; }
+  .dash-alt2-race .dash-excess > :last-child { grid-area: 1 / 2; text-align: end; }
 
   .dash-alt2-grid { flex: 1; min-block-size: 0; display: grid; gap: 10px; grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1.45fr) repeat(3, minmax(0, 1fr)); }
   .dash-alt2-grid > :first-child { grid-row: span 2; }
@@ -523,9 +534,10 @@
   }
   .dash-card-title { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
   .dash-layout-default .dash-card-title { font-size: 15px; }
+  .dash-layout-alt2 .dash-card-title { font-size: 17px; }
   /* The head reaches down over the chart's own 4px top margin to the plot's top line, so the title
      has equal space above and below. Same total height as the base 28px + 4px. */
-  .dash-layout-default .dash-card-head { min-block-size: 36px; margin-block-end: -4px; }
+  :is(.dash-layout-default, .dash-layout-alt2) .dash-card-head { min-block-size: 36px; margin-block-end: -4px; }
   .dash-card-tools { display: inline-flex; align-items: center; flex: none; gap: 1px; }
   .dash-card-sep { inline-size: 1px; block-size: 12px; margin: 0 3px; background: var(--ui-border-strong); }
   .dash-card-body { flex: 1; min-block-size: 0; }
