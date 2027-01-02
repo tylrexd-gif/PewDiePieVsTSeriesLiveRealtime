@@ -8880,18 +8880,21 @@ export default function SocialBladeLive() {
     return count;
   }, [clockTime, gapCrossings]);
 
-  // Legit takeovers: only TS leads that lasted >= 10 seconds count. Their number, and when the latest
-  // one began (null if none).
-  const [tsTakeoverCountLegit, tsLastTakeoverMs] = useMemo(() => {
+  // Legit takeovers: TS leads that lasted >= 10 seconds. The very first lead counts however short, as
+  // one with the next that counts: so at least 1 once T-Series has been ahead. Their number, and the
+  // last second T-Series was ahead at all (now, while it is; null if it never was).
+  const [tsTakeoverCountLegit, tsLastAheadMs] = useMemo(() => {
     let count = 0, last = null;
     if (clockTime == null) return [count, last];
     for (let i = 0; i < gapCrossings.length; i += 2) {
       const start = gapCrossings[i];
       if (start > clockTime) break;
-      const end = gapCrossings[i + 1] != null ? Math.min(gapCrossings[i + 1], clockTime) : clockTime;
-      if (end - start >= 10000) { count++; last = start; }
+      const back = gapCrossings[i + 1];   // first second PewDiePie is ahead again
+      const end = back != null ? Math.min(back, clockTime) : clockTime;
+      if (end - start >= 10000) count++;
+      last = back != null && back <= clockTime ? back - 1000 : clockTime;
     }
-    return [count, last];
+    return [last != null ? Math.max(1, count) : 0, last];
   }, [clockTime, gapCrossings]);
 
   // Pass stats (SocialBlade, above the Lowest text); empty until T-Series has passed.
@@ -10139,8 +10142,8 @@ export default function SocialBladeLive() {
                 <div className="dash-alt2-takeovers">
                   <span>Number of Takeovers:</span>
                   <b style={{color:eDC.TS}}>{tsTakeoverCountLegit}</b>
-                  {/* When the latest one began. */}
-                  {tsLastTakeoverMs != null && <small>{_fmtAlt2Clock(tsLastTakeoverMs, TIMEZONES[0])}</small>}
+                  {/* The last second T-Series was ahead. */}
+                  {tsLastAheadMs != null && <small>{_fmtAlt2Clock(tsLastAheadMs, TIMEZONES[0])}</small>}
                 </div>
               )}
               {milestoneEl}
