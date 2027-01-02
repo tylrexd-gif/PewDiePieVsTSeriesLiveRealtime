@@ -2878,6 +2878,29 @@ const get100mExactMs = (col) => {   // col: 0 = PDP, 1 = TS
   return ms;
 };
 
+// Exact seconds PewDiePie first reached each 10M multiple in the loaded data, other than 100M (which has
+// its own slowdowns). Found as get100mExactMs does: the first hourly sample at or over it, then the
+// seconds of the hour before. Cached per buffer.
+const PDP_10M_SLOW_MS = 60_000;   // Dynamic runs at 0.1x this long before and after each
+let _pdp10m = { buf: null, ms: [] };
+const getPdp10mMs = () => {
+  const buf = _realDataBuf;
+  if (_pdp10m.buf === buf) return _pdp10m.ms;
+  const ms = [];
+  if (buf) {
+    let next = (Math.floor(buf.at(0) / 1e7) + 1) * 1e7;
+    for (let h = 3600; h < REAL_DATA_PAIR_COUNT; h += 3600) {
+      if (buf.at(h * 2) < next) continue;
+      let i = h - 3600;
+      while (buf.at(i * 2) < next) i++;
+      if (next !== 1e8) ms.push(REAL_DATA_START_MS + i * 1000);
+      next += 1e7;
+    }
+  }
+  _pdp10m = { buf, ms };
+  return ms;
+};
+
 // Fixed Dynamic-mode rates (sim-sec/sec, before mult) right around each 100M moment;
 // these replace the gap ladder + slowdowns. null when neither applies.
 const getDyn100mOverride = (t) => {
@@ -2899,6 +2922,7 @@ const getDynSlowFactor = (pt, tt, t) => {
   if (ALT_SCEN) for (const [from, to, factor] of SCENARIO_INFO[ALT_DS.id]?.slow ?? []) {
     if (t >= from && t < to) f = Math.min(f, factor);
   }
+  if (getPdp10mMs().some(m => Math.abs(t - m) <= PDP_10M_SLOW_MS)) f = Math.min(f, 0.1);
   if (tt != null && Math.abs(tt - 100_000_000) < 2000) f = Math.min(f, 0.5);
   const p100 = get100mExactMs(0);
   if (isFinite(p100)) {
@@ -8178,11 +8202,18 @@ export default function SocialBladeLive() {
       if (speedMode === "1m") inc = dt/60000;
       else inc = 0;
       const target = effectiveMultRef.current;
-      if (isDyn && smMult > 0 && target > 0) {
+      // The 10M slow windows are short enough to be crossed in a few frames at full rate: never step
+      // over one, and take its rate at once inside it instead of easing.
+      const at = posRef.current;
+      const slow = isDyn ? getPdp10mMs().map(m => [tsToPos(m - PDP_10M_SLOW_MS), tsToPos(m + PDP_10M_SLOW_MS)]) : [];
+      if (isDyn && smMult > 0 && target > 0 && !slow.some(([a, b]) => at >= a && at <= b)) {
         smMult = Math.exp(lerp(Math.log(smMult), Math.log(target), 1 - Math.exp(-dt / 120)));
       } else smMult = target;
       inc *= smMult;
-      const next = posRef.current + (reverse ? -inc : inc);
+      let next = at + (reverse ? -inc : inc);
+      // Entering a window: stop one second inside its edge for this frame.
+      const ahead = slow.find(([a, b]) => reverse ? at > b && next < b : at < a && next > a);
+      if (ahead) next = reverse ? ahead[1] - 1 / 3600 : ahead[0] + 1 / 3600;
       if (!reverse && next >= effectiveMaxIdx) { posRef.current=effectiveMaxIdx; setPos(effectiveMaxIdx); dispatch({type:"STOP"}); return; }
       if (reverse && next < SEEK_START) { posRef.current=SEEK_START; setPos(SEEK_START); dispatch({type:"STOP"}); return; }
       posRef.current = next; setPos(next);
