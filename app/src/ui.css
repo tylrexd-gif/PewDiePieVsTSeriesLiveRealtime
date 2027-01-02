@@ -430,6 +430,10 @@
   .dash-alt2-race :is(.l, .dash-excess-diff) { color: var(--ui-text); }
   .dash-alt2-race .l { font-size: calc(17.5 * var(--u)); }
   .dash-alt2-row > :first-child > .l { margin-block-end: calc(4 * var(--u)); font-size: calc(18.5 * var(--u)); font-weight: 700; }
+  /* Channel Ahead: its three lines spread over the height of the gap beside it, the first level with
+     "Sub Gap" and the last with the bottom of the number. */
+  .dash-alt2-row > :last-child { display: flex; flex-direction: column; justify-content: space-between; padding-block-end: calc(2 * var(--u)); }
+  .dash-alt2-row > :last-child > .l { line-height: calc(23 * var(--u)); }
   .dash-alt2-when { display: flex; justify-content: space-between; margin-block-start: calc(5 * var(--u)); }
   .dash-alt2-date { font-size: calc(17 * var(--u)); font-weight: 500; line-height: 1.2; }
   /* As large as the longest title ("PewDiePie vs T-Series - Aleksander Effect") allows on one line. */
@@ -437,7 +441,8 @@
   .dash-alt2-race :is(.dash-alt2-row, .dash-excess) { grid-template-columns: minmax(0, 1.03fr) minmax(0, 1fr); }
   .dash-alt2-row > :last-child, .dash-alt2-race .dash-excess > :is(:nth-child(3), :last-child) { padding-inline-start: calc(14 * var(--u)); border-inline-start: 1px solid var(--rule); }
   .dash-alt2-gap { font-size: calc(50 * var(--u)); font-weight: 800; line-height: 1; }
-  .dash-alt2-gap-7 { font-size: calc(41 * var(--u)); }
+  /* 1M+: smaller digits in the same 50u of height, ending on the same line as the larger ones. */
+  .dash-alt2-gap-7 { padding-block-start: calc(6 * var(--u)); font-size: calc(41 * var(--u)); line-height: calc(44 * var(--u)); }
   .dash-alt2-ahead { font-size: calc(25 * var(--u)); font-weight: 700; line-height: 1.1; }
   /* Three sizes centered on one middle line: each box is trimmed to its capitals / digits, so centering
      the boxes centers what is seen. */
